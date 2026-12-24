@@ -5,7 +5,127 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>حانوتي</title>
 <style>
-*{box-sizing:border-box}
+<style>
+dialog{border:0;border-radius:14px;padding:0;width:min(340px,92vw)}
+dialog::backdrop{background:#0008}
+select{font:inherit;width:100%;padding:11px;border:1px solid #b9c4bb;border-radius:10px;background:#fff}
+.quick{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+</style>
+<script>
+(() => {
+  // اختيار طريقة البيع
+  const unitLabel = el("label", "طريقة البيع ");
+  const unit = el("select");
+  unit.append(new Option("بالوحدة", "piece"), new Option("بالكيلو", "kg"));
+  unitLabel.append(unit);
+  $("form").insertBefore(unitLabel, $("price").parentElement);
+
+  function sync() {
+    const kg = unit.value === "kg";
+    $("price").parentElement.firstChild.textContent = kg ? "ثمن الكيلو بالدرهم " : "الثمن بالدرهم ";
+    $("qty").parentElement.firstChild.textContent = kg ? "الكمية المتوفرة بالكيلو " : "الكمية المتوفرة ";
+  }
+  unit.onchange = sync;
+
+  const oldReset = resetForm;
+  resetForm = function () { oldReset(); unit.value = "piece"; sync(); };
+  $("cancel").onclick = resetForm;
+
+  const oldEdit = startEdit;
+  startEdit = function (p) { oldEdit(p); unit.value = p.unit === "kg" ? "kg" : "piece"; sync(); };
+
+  const oldSubmit = $("form").onsubmit;
+  $("form").onsubmit = e => {
+    const chosen = unit.value, id = editing, count = data.products.length;
+    oldSubmit(e);
+    let p = null;
+    if (id && editing === null) p = find(id);
+    else if (!id && data.products.length > count) p = data.products[data.products.length - 1];
+    if (!p) return;
+    p.unit = chosen;
+    render();
+  };
+
+  // نافذة الوزن
+  let current = null;
+  const box = el("dialog"), form = el("form"), title = el("b");
+  const kgLabel = el("label", "الوزن بالكيلو "), kgInput = el("input");
+  const dhLabel = el("label", "أو المبلغ بالدرهم "), dhInput = el("input");
+  kgInput.inputMode = dhInput.inputMode = "decimal";
+  kgLabel.append(kgInput);
+  dhLabel.append(dhInput);
+
+  function fromKg() {
+    const q = num(kgInput.value);
+    dhInput.value = Number.isFinite(q) ? round(q * current.price, 2) : "";
+  }
+  kgInput.oninput = fromKg;
+  dhInput.oninput = () => {
+    const d = num(dhInput.value);
+    kgInput.value = Number.isFinite(d) && current.price > 0 ? round(d / current.price, 3) : "";
+  };
+
+  const quick = el("div", undefined, "quick");
+  [["100 غرام", 0.1], ["250 غرام", 0.25], ["500 غرام", 0.5], ["1 كيلو", 1]].forEach(([text, q]) =>
+    quick.append(btn(text, () => { kgInput.value = q; fromKg(); })));
+
+  const row = el("div", undefined, "row");
+  row.append(el("button", "إضافة", "main"), btn("إلغاء", () => box.close()));
+  form.append(title, quick, kgLabel, dhLabel, row);
+  box.append(form);
+  document.body.append(box);
+
+  form.onsubmit = e => {
+    e.preventDefault();
+    const q = num(kgInput.value), old = data.cart[current.id] || 0;
+    if (!Number.isFinite(q) || q <= 0) return alert("اكتب الوزن أو المبلغ");
+    const left = round(current.qty - old, 3);
+    if (q > left) return alert("الباقي هو " + left + " كغ فقط");
+    box.close();
+    setQty(current.id, old + q);
+  };
+
+  function weigh(p) {
+    current = p;
+    title.textContent = p.name + " - " + money(p.price) + " / كغ";
+    kgInput.value = dhInput.value = "";
+    box.showModal();
+    kgInput.focus();
+  }
+
+  const oldRender = render;
+  render = function () {
+    oldRender();
+    const word = $("search").value.trim().toLowerCase();
+    data.products.filter(p => p.name.toLowerCase().includes(word)).forEach((p, i) => {
+      if (p.unit !== "kg") return;
+      const card = $("grid").children[i];
+      const left = round(p.qty - (data.cart[p.id] || 0), 3);
+      card.querySelector("span").textContent = money(p.price) + " / كغ";
+      if (left > 0) card.querySelector("small").textContent = "الباقي: " + left + " كغ";
+      card.onclick = () => weigh(p);
+    });
+    data.products.forEach((p, i) => {
+      if (p.unit !== "kg") return;
+      const line = $("list").children[i];
+      line.querySelector("b").textContent = money(p.price) + " / كغ";
+      line.querySelectorAll("span")[1].textContent = "الكمية: " + p.qty + " كغ";
+    });
+    Object.entries(data.cart).filter(([id]) => find(id)).forEach(([id, q], i) => {
+      const p = find(id);
+      if (p.unit !== "kg") return;
+      const line = $("lines").children[i], buttons = line.querySelectorAll("button");
+      line.querySelector(".name").textContent = p.name + " (كغ)";
+      buttons[0].onclick = () => setQty(id, q - 0.1);
+      buttons[1].onclick = () => setQty(id, q + 0.1);
+    });
+  };
+  $("search").oninput = render;
+
+  sync();
+  render();
+})();
+</script>*{box-sizing:border-box}
 body{margin:0;font-family:Tahoma,Arial,sans-serif;background:#f3f5f2;color:#1d2a22;font-size:17px}
 button,input{font:inherit}
 button{border:0;border-radius:10px;padding:10px 14px;cursor:pointer;background:#e1e7e0;color:#1d2a22}
