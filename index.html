@@ -7,11 +7,11 @@
 <style>
 *{box-sizing:border-box}
 body{margin:0;font-family:Tahoma,Arial,sans-serif;background:#f3f5f2;color:#1d2a22;font-size:17px}
-button,input{font:inherit}
+button,input,select{font:inherit}
 button{border:0;border-radius:10px;padding:10px 14px;cursor:pointer;background:#e1e7e0;color:#1d2a22}
 .main{background:#17694a;color:#fff}
 .red{background:#fbe3df;color:#a32b18}
-input{width:100%;padding:11px;border:1px solid #b9c4bb;border-radius:10px;background:#fff}
+input,select{width:100%;padding:11px;border:1px solid #b9c4bb;border-radius:10px;background:#fff}
 nav{display:flex;gap:8px;padding:10px;background:#17694a;position:sticky;top:0;z-index:2}
 nav button{flex:1;background:transparent;color:#fff;font-weight:bold}
 nav button.on{background:#fff;color:#17694a}
@@ -23,17 +23,22 @@ section{max-width:900px;margin:auto;padding:12px}
 .card b,.card span,.card small{display:block;margin:4px 0;overflow-wrap:anywhere}
 .card span{color:#17694a;font-weight:bold}
 .card:disabled{opacity:.45;cursor:not-allowed}
+.pic{display:block;width:80px;height:80px;object-fit:cover;border-radius:10px;margin:0 auto 6px}
+.line .pic{width:48px;height:48px;margin:0}
 .low{color:#a32b18}
 #cart{position:sticky;bottom:0;background:#fff;border:1px solid #b9c4bb;border-radius:14px;padding:12px;margin-top:14px}
 #lines{max-height:32vh;overflow:auto}
 .line{display:flex;align-items:center;gap:6px;padding:8px 0;border-bottom:1px solid #e6ebe6;flex-wrap:wrap}
 .line .name{flex:1 1 120px;overflow-wrap:anywhere}
-.line input{width:70px;text-align:center;padding:8px}
+.line input{width:80px;text-align:center;padding:8px}
 .total{display:flex;justify-content:space-between;font-size:25px;font-weight:bold;padding:12px 0}
 .row{display:flex;gap:8px}
 .row .main{flex:1}
 form{background:#fff;padding:14px;border-radius:14px;display:grid;gap:10px}
 .empty{text-align:center;color:#5d6b61;padding:14px}
+dialog{border:0;border-radius:14px;padding:0;width:min(340px,92vw)}
+dialog::backdrop{background:#0008}
+.quick{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 </style>
 </head>
 <body>
@@ -41,7 +46,7 @@ form{background:#fff;padding:14px;border-radius:14px;display:grid;gap:10px}
   <button id="tabSell" class="on">البيع</button>
   <button id="tabStock">المنتجات</button>
 </nav>
-<div id="warn" hidden>تنبيه: المتصفح لا يحفظ البيانات. ستضيع المنتجات عند إغلاق الصفحة.</div>
+<div id="warn" hidden>تنبيه: تعذر حفظ البيانات. قد تكون الذاكرة ممتلئة أو المتصفح يمنع الحفظ.</div>
 
 <section id="sell">
   <input id="search" placeholder="ابحث عن منتج" aria-label="ابحث عن منتج">
@@ -60,8 +65,19 @@ form{background:#fff;padding:14px;border-radius:14px;display:grid;gap:10px}
   <form id="form">
     <b id="formTitle">إضافة منتج</b>
     <label>اسم المنتج <input id="name" required></label>
-    <label>الثمن بالدرهم <input id="price" inputmode="decimal" required></label>
-    <label>الكمية المتوفرة <input id="qty" inputmode="decimal" required></label>
+    <label>طريقة البيع
+      <select id="unit">
+        <option value="piece">بالوحدة</option>
+        <option value="kg">بالكيلو</option>
+      </select>
+    </label>
+    <label><span id="priceText"></span> <input id="price" inputmode="decimal" required></label>
+    <label><span id="qtyText"></span> <input id="qty" inputmode="decimal" required></label>
+    <label>صورة المنتج (اختياري) <input type="file" id="photo" accept="image/*"></label>
+    <div>
+      <img id="preview" class="pic" alt="صورة المنتج" hidden>
+      <button type="button" id="noPhoto" class="red" hidden>حذف الصورة</button>
+    </div>
     <div class="row">
       <button class="main">حفظ</button>
       <button type="button" id="cancel" hidden>إلغاء</button>
@@ -75,11 +91,24 @@ form{background:#fff;padding:14px;border-radius:14px;display:grid;gap:10px}
   <input type="file" id="file" accept=".json,application/json" hidden>
 </section>
 
+<dialog id="weighBox">
+  <form id="weighForm">
+    <b id="weighTitle"></b>
+    <div class="quick" id="quick"></div>
+    <label>الوزن بالكيلو <input id="kg" inputmode="decimal"></label>
+    <label>أو المبلغ بالدرهم <input id="dh" inputmode="decimal"></label>
+    <div class="row">
+      <button class="main">إضافة</button>
+      <button type="button" id="weighCancel">إلغاء</button>
+    </div>
+  </form>
+</dialog>
+
 <script>
 const $ = id => document.getElementById(id);
 const KEY = "hanouti";
 let data = {products: [], cart: {}};
-let editing = null;
+let editing = null, photo = "", weighing = null;
 
 try {
   const saved = JSON.parse(localStorage.getItem(KEY));
@@ -89,12 +118,17 @@ try {
 } catch (e) { $("warn").hidden = false; }
 
 function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(data)); }
-  catch (e) { $("warn").hidden = false; }
+  try {
+    localStorage.setItem(KEY, JSON.stringify(data));
+    $("warn").hidden = true;
+  } catch (e) { $("warn").hidden = false; }
 }
 const round = (n, d) => Math.round((n + Number.EPSILON) * 10 ** d) / 10 ** d;
 const money = n => n.toFixed(2) + " درهم";
 const find = id => data.products.find(p => p.id === id);
+const isKg = p => p.unit === "kg";
+const priceOf = p => money(p.price) + (isKg(p) ? " / كغ" : "");
+const amount = (p, q) => q + (isKg(p) ? " كغ" : "");
 
 // تقبل 2.5 و 2,5 والأرقام العربية
 function num(text) {
@@ -116,12 +150,20 @@ function btn(text, action, cls, label) {
   if (label) b.setAttribute("aria-label", label);
   return b;
 }
+function addPic(parent, p) {
+  if (!p.img) return;
+  const img = el("img", undefined, "pic");
+  img.src = p.img;
+  img.alt = "";
+  parent.append(img);
+}
 
+// السلة
 function setQty(id, q) {
   const p = find(id);
   if (!p || !Number.isFinite(q)) return render();
   if (q > p.qty) {
-    alert("الكمية المتوفرة من " + p.name + " هي " + p.qty);
+    alert("الكمية المتوفرة من " + p.name + " هي " + amount(p, p.qty));
     q = p.qty;
   }
   q = round(q, 3);
@@ -136,11 +178,13 @@ function render() {
   const shown = data.products.filter(p => p.name.toLowerCase().includes(word));
 
   $("grid").replaceChildren(...shown.map(p => {
-    const left = round(p.qty - (data.cart[p.id] || 0), 3);
-    const c = btn("", () => setQty(p.id, (data.cart[p.id] || 0) + Math.min(1, left)), "card");
+    const inCart = data.cart[p.id] || 0;
+    const left = round(p.qty - inCart, 3);
+    const c = btn("", () => isKg(p) ? weigh(p) : setQty(p.id, inCart + Math.min(1, left)), "card");
     c.disabled = left <= 0;
-    c.append(el("b", p.name), el("span", money(p.price)),
-      el("small", left > 0 ? "الباقي: " + left : "نفد", left <= 5 ? "low" : ""));
+    addPic(c, p);
+    c.append(el("b", p.name), el("span", priceOf(p)),
+      el("small", left > 0 ? "الباقي: " + amount(p, left) : "نفد", left <= 5 ? "low" : ""));
     return c;
   }));
   if (!shown.length) $("grid").append(el("div",
@@ -148,16 +192,16 @@ function render() {
 
   let total = 0;
   const lines = Object.entries(data.cart).filter(([id]) => find(id)).map(([id, q]) => {
-    const p = find(id), sum = round(p.price * q, 2);
+    const p = find(id), sum = round(p.price * q, 2), step = isKg(p) ? 0.1 : 1;
     total += sum;
     const line = el("div", undefined, "line"), input = el("input");
     input.value = q;
     input.inputMode = "decimal";
     input.setAttribute("aria-label", "كمية " + p.name);
     input.onchange = () => setQty(id, num(input.value));
-    line.append(el("span", p.name, "name"),
-      btn("−", () => setQty(id, q - 1), "", "إنقاص"), input,
-      btn("+", () => setQty(id, q + 1), "", "زيادة"),
+    line.append(el("span", p.name + (isKg(p) ? " (كغ)" : ""), "name"),
+      btn("−", () => setQty(id, q - step), "", "إنقاص"), input,
+      btn("+", () => setQty(id, q + step), "", "زيادة"),
       el("b", money(sum)),
       btn("حذف", () => setQty(id, 0), "red"));
     return line;
@@ -169,8 +213,9 @@ function render() {
 
   $("list").replaceChildren(...data.products.map(p => {
     const line = el("div", undefined, "line");
-    line.append(el("span", p.name, "name"), el("b", money(p.price)),
-      el("span", "الكمية: " + p.qty, p.qty <= 5 ? "low" : ""),
+    addPic(line, p);
+    line.append(el("span", p.name, "name"), el("b", priceOf(p)),
+      el("span", "الكمية: " + amount(p, p.qty), p.qty <= 5 ? "low" : ""),
       btn("تعديل", () => startEdit(p)),
       btn("حذف", () => {
         if (!confirm("حذف " + p.name + "؟")) return;
@@ -183,11 +228,84 @@ function render() {
   }));
 }
 
+// البيع بالكيلو
+function weigh(p) {
+  weighing = p;
+  $("weighTitle").textContent = p.name + " - " + priceOf(p);
+  $("kg").value = $("dh").value = "";
+  $("weighBox").showModal();
+  $("kg").focus();
+}
+function fromKg() {
+  const q = num($("kg").value);
+  $("dh").value = Number.isFinite(q) ? round(q * weighing.price, 2) : "";
+}
+$("kg").oninput = fromKg;
+$("dh").oninput = () => {
+  const d = num($("dh").value);
+  $("kg").value = Number.isFinite(d) && weighing.price > 0 ? round(d / weighing.price, 3) : "";
+};
+[["100 غرام", 0.1], ["250 غرام", 0.25], ["500 غرام", 0.5], ["1 كيلو", 1]].forEach(([text, q]) =>
+  $("quick").append(btn(text, () => { $("kg").value = q; fromKg(); })));
+$("weighCancel").onclick = () => $("weighBox").close();
+$("weighForm").onsubmit = e => {
+  e.preventDefault();
+  const q = num($("kg").value), old = data.cart[weighing.id] || 0;
+  if (!Number.isFinite(q) || q <= 0) return alert("اكتب الوزن أو المبلغ");
+  const left = round(weighing.qty - old, 3);
+  if (q > left) return alert("الباقي هو " + left + " كغ فقط");
+  $("weighBox").close();
+  setQty(weighing.id, old + q);
+};
+
+// الصور
+function setPhoto(src) {
+  photo = src || "";
+  $("preview").hidden = $("noPhoto").hidden = !photo;
+  if (photo) $("preview").src = photo;
+  else $("preview").removeAttribute("src");
+}
+$("noPhoto").onclick = () => { $("photo").value = ""; setPhoto(""); };
+$("photo").onchange = () => {
+  const file = $("photo").files[0];
+  if (!file) return;
+  const url = URL.createObjectURL(file), img = new Image();
+  img.onload = () => {
+    const size = 160, side = Math.min(img.width, img.height);
+    const canvas = el("canvas");
+    canvas.width = canvas.height = size;
+    const c = canvas.getContext("2d");
+    c.fillStyle = "#fff";
+    c.fillRect(0, 0, size, size);
+    c.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+    setPhoto(canvas.toDataURL("image/jpeg", 0.7));
+    URL.revokeObjectURL(url);
+  };
+  img.onerror = () => {
+    URL.revokeObjectURL(url);
+    $("photo").value = "";
+    alert("تعذر فتح الصورة. استعمل صورة JPG أو PNG");
+  };
+  img.src = url;
+};
+
+// إضافة وتعديل المنتجات
+function syncUnit() {
+  const kg = $("unit").value === "kg";
+  $("priceText").textContent = kg ? "ثمن الكيلو بالدرهم" : "الثمن بالدرهم";
+  $("qtyText").textContent = kg ? "الكمية المتوفرة بالكيلو" : "الكمية المتوفرة";
+}
+$("unit").onchange = syncUnit;
+
 function startEdit(p) {
   editing = p.id;
   $("name").value = p.name;
   $("price").value = p.price;
   $("qty").value = p.qty;
+  $("unit").value = isKg(p) ? "kg" : "piece";
+  $("photo").value = "";
+  setPhoto(p.img);
+  syncUnit();
   $("formTitle").textContent = "تعديل المنتج";
   $("cancel").hidden = false;
   scrollTo(0, 0);
@@ -195,6 +313,8 @@ function startEdit(p) {
 function resetForm() {
   editing = null;
   $("form").reset();
+  setPhoto("");
+  syncUnit();
   $("formTitle").textContent = "إضافة منتج";
   $("cancel").hidden = true;
 }
@@ -208,7 +328,7 @@ $("form").onsubmit = e => {
     return alert("تأكد من الاسم والثمن والكمية");
   if (data.products.some(p => p.name === name && p.id !== editing))
     return alert("هذا المنتج موجود من قبل");
-  const values = {name, price: round(price, 2), qty: round(qty, 3)};
+  const values = {name, price: round(price, 2), qty: round(qty, 3), unit: $("unit").value, img: photo};
   if (editing) {
     Object.assign(find(editing), values);
     if (data.cart[editing] > values.qty) {
@@ -223,6 +343,7 @@ $("form").onsubmit = e => {
   $("name").focus();
 };
 
+// أزرار البيع
 $("done").onclick = () => {
   if (!confirm("تأكيد البيع؟ المجموع: " + $("total").textContent)) return;
   for (const [id, q] of Object.entries(data.cart)) {
@@ -247,6 +368,7 @@ function show(sell) {
 $("tabSell").onclick = () => show(true);
 $("tabStock").onclick = () => show(false);
 
+// النسخة الاحتياطية
 $("backup").onclick = () => {
   const a = el("a");
   a.href = URL.createObjectURL(new Blob([JSON.stringify(data.products)], {type: "application/json"}));
@@ -271,220 +393,8 @@ $("file").onchange = async e => {
   } catch (err) { alert("هذا الملف غير صالح"); }
   e.target.value = "";
 };
-<style>
-.pic{display:block;width:80px;height:80px;object-fit:cover;border-radius:10px;margin:0 auto 6px}
-.line .pic{width:48px;height:48px;margin:0}
-</style>
-<script>
-(() => {
-  let photo = "";
-  const box = el("div");
-  const label = el("label", "صورة المنتج (اختياري) ");
-  const input = el("input");
-  const preview = el("img", undefined, "pic");
-  const remove = btn("حذف الصورة", () => { input.value = ""; setPhoto(""); }, "red");
-  input.type = "file";
-  input.accept = "image/*";
-  preview.alt = "صورة المنتج";
-  label.append(input);
-  box.append(label, preview, remove);
-  $("form").insertBefore(box, $("cancel").parentElement);
 
-  function setPhoto(src) {
-    photo = src || "";
-    preview.hidden = remove.hidden = !photo;
-    if (photo) preview.src = photo;
-    else preview.removeAttribute("src");
-  }
-
-  input.onchange = () => {
-    const file = input.files[0];
-    if (!file) return;
-    const url = URL.createObjectURL(file), img = new Image();
-    img.onload = () => {
-      const size = 160, side = Math.min(img.width, img.height);
-      const canvas = el("canvas");
-      canvas.width = canvas.height = size;
-      const c = canvas.getContext("2d");
-      c.fillStyle = "#fff";
-      c.fillRect(0, 0, size, size);
-      c.drawImage(img, (img.width - side) / 2, (img.height - side) / 2,
-        side, side, 0, 0, size, size);
-      setPhoto(canvas.toDataURL("image/jpeg", 0.7));
-      URL.revokeObjectURL(url);
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      input.value = "";
-      alert("تعذر فتح الصورة. استعمل صورة JPG أو PNG");
-    };
-    img.src = url;
-  };
-
-  const oldReset = resetForm;
-  resetForm = function () { oldReset(); setPhoto(""); };
-  $("cancel").onclick = resetForm;
-
-  const oldEdit = startEdit;
-  startEdit = function (p) { oldEdit(p); input.value = ""; setPhoto(p.img); };
-
-  const oldSubmit = $("form").onsubmit;
-  $("form").onsubmit = e => {
-    const src = photo, id = editing, count = data.products.length;
-    oldSubmit(e);
-    let p = null;
-    if (id && editing === null) p = find(id);
-    else if (!id && data.products.length > count) p = data.products[data.products.length - 1];
-    if (!p) return;
-    if (src) p.img = src;
-    else delete p.img;
-    render();
-  };
-
-  function addPics(parent, products) {
-    products.forEach((p, i) => {
-      if (!p.img || !parent.children[i]) return;
-      const img = el("img", undefined, "pic");
-      img.src = p.img;
-      img.alt = "";
-      parent.children[i].prepend(img);
-    });
-  }
-  const oldRender = render;
-  render = function () {
-    oldRender();
-    const word = $("search").value.trim().toLowerCase();
-    addPics($("grid"), data.products.filter(p => p.name.toLowerCase().includes(word)));
-    addPics($("list"), data.products);
-  };
-  $("search").oninput = render;
-
-  setPhoto("");
-  render();
-})();
-</script>
-  <style>
-dialog{border:0;border-radius:14px;padding:0;width:min(340px,92vw)}
-dialog::backdrop{background:#0008}
-select{font:inherit;width:100%;padding:11px;border:1px solid #b9c4bb;border-radius:10px;background:#fff}
-.quick{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-</style>
-<script>
-(() => {
-  // اختيار طريقة البيع
-  const unitLabel = el("label", "طريقة البيع ");
-  const unit = el("select");
-  unit.append(new Option("بالوحدة", "piece"), new Option("بالكيلو", "kg"));
-  unitLabel.append(unit);
-  $("form").insertBefore(unitLabel, $("price").parentElement);
-
-  function sync() {
-    const kg = unit.value === "kg";
-    $("price").parentElement.firstChild.textContent = kg ? "ثمن الكيلو بالدرهم " : "الثمن بالدرهم ";
-    $("qty").parentElement.firstChild.textContent = kg ? "الكمية المتوفرة بالكيلو " : "الكمية المتوفرة ";
-  }
-  unit.onchange = sync;
-
-  const oldReset = resetForm;
-  resetForm = function () { oldReset(); unit.value = "piece"; sync(); };
-  $("cancel").onclick = resetForm;
-
-  const oldEdit = startEdit;
-  startEdit = function (p) { oldEdit(p); unit.value = p.unit === "kg" ? "kg" : "piece"; sync(); };
-
-  const oldSubmit = $("form").onsubmit;
-  $("form").onsubmit = e => {
-    const chosen = unit.value, id = editing, count = data.products.length;
-    oldSubmit(e);
-    let p = null;
-    if (id && editing === null) p = find(id);
-    else if (!id && data.products.length > count) p = data.products[data.products.length - 1];
-    if (!p) return;
-    p.unit = chosen;
-    render();
-  };
-
-  // نافذة الوزن
-  let current = null;
-  const box = el("dialog"), form = el("form"), title = el("b");
-  const kgLabel = el("label", "الوزن بالكيلو "), kgInput = el("input");
-  const dhLabel = el("label", "أو المبلغ بالدرهم "), dhInput = el("input");
-  kgInput.inputMode = dhInput.inputMode = "decimal";
-  kgLabel.append(kgInput);
-  dhLabel.append(dhInput);
-
-  function fromKg() {
-    const q = num(kgInput.value);
-    dhInput.value = Number.isFinite(q) ? round(q * current.price, 2) : "";
-  }
-  kgInput.oninput = fromKg;
-  dhInput.oninput = () => {
-    const d = num(dhInput.value);
-    kgInput.value = Number.isFinite(d) && current.price > 0 ? round(d / current.price, 3) : "";
-  };
-
-  const quick = el("div", undefined, "quick");
-  [["100 غرام", 0.1], ["250 غرام", 0.25], ["500 غرام", 0.5], ["1 كيلو", 1]].forEach(([text, q]) =>
-    quick.append(btn(text, () => { kgInput.value = q; fromKg(); })));
-
-  const row = el("div", undefined, "row");
-  row.append(el("button", "إضافة", "main"), btn("إلغاء", () => box.close()));
-  form.append(title, quick, kgLabel, dhLabel, row);
-  box.append(form);
-  document.body.append(box);
-
-  form.onsubmit = e => {
-    e.preventDefault();
-    const q = num(kgInput.value), old = data.cart[current.id] || 0;
-    if (!Number.isFinite(q) || q <= 0) return alert("اكتب الوزن أو المبلغ");
-    const left = round(current.qty - old, 3);
-    if (q > left) return alert("الباقي هو " + left + " كغ فقط");
-    box.close();
-    setQty(current.id, old + q);
-  };
-
-  function weigh(p) {
-    current = p;
-    title.textContent = p.name + " - " + money(p.price) + " / كغ";
-    kgInput.value = dhInput.value = "";
-    box.showModal();
-    kgInput.focus();
-  }
-
-  const oldRender = render;
-  render = function () {
-    oldRender();
-    const word = $("search").value.trim().toLowerCase();
-    data.products.filter(p => p.name.toLowerCase().includes(word)).forEach((p, i) => {
-      if (p.unit !== "kg") return;
-      const card = $("grid").children[i];
-      const left = round(p.qty - (data.cart[p.id] || 0), 3);
-      card.querySelector("span").textContent = money(p.price) + " / كغ";
-      if (left > 0) card.querySelector("small").textContent = "الباقي: " + left + " كغ";
-      card.onclick = () => weigh(p);
-    });
-    data.products.forEach((p, i) => {
-      if (p.unit !== "kg") return;
-      const line = $("list").children[i];
-      line.querySelector("b").textContent = money(p.price) + " / كغ";
-      line.querySelectorAll("span")[1].textContent = "الكمية: " + p.qty + " كغ";
-    });
-    Object.entries(data.cart).filter(([id]) => find(id)).forEach(([id, q], i) => {
-      const p = find(id);
-      if (p.unit !== "kg") return;
-      const line = $("lines").children[i], buttons = line.querySelectorAll("button");
-      line.querySelector(".name").textContent = p.name + " (كغ)";
-      buttons[0].onclick = () => setQty(id, q - 0.1);
-      buttons[1].onclick = () => setQty(id, q + 0.1);
-    });
-  };
-  $("search").oninput = render;
-
-  sync();
-  render();
-})();
-</script>
-
+syncUnit();
 render();
 </script>
 </body>
