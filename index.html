@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>حانوتي</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:Tahoma,Arial,sans-serif;background:#f3f5f2;color:#1d2a22;font-size:17px}
+button,input{font:inherit}
+button{border:0;border-radius:10px;padding:10px 14px;cursor:pointer;background:#e1e7e0;color:#1d2a22}
+.main{background:#17694a;color:#fff}
+.red{background:#fbe3df;color:#a32b18}
+input{width:100%;padding:11px;border:1px solid #b9c4bb;border-radius:10px;background:#fff}
+nav{display:flex;gap:8px;padding:10px;background:#17694a;position:sticky;top:0;z-index:2}
+nav button{flex:1;background:transparent;color:#fff;font-weight:bold}
+nav button.on{background:#fff;color:#17694a}
+section{max-width:900px;margin:auto;padding:12px}
+[hidden]{display:none!important}
+#warn{background:#fbe3df;color:#a32b18;padding:12px;text-align:center}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(135px,1fr));gap:10px;margin-top:12px}
+.card{background:#fff;border:1px solid #d5ddd5;text-align:center;min-height:105px}
+.card b,.card span,.card small{display:block;margin:4px 0;overflow-wrap:anywhere}
+.card span{color:#17694a;font-weight:bold}
+.card:disabled{opacity:.45;cursor:not-allowed}
+.low{color:#a32b18}
+#cart{position:sticky;bottom:0;background:#fff;border:1px solid #b9c4bb;border-radius:14px;padding:12px;margin-top:14px}
+#lines{max-height:32vh;overflow:auto}
+.line{display:flex;align-items:center;gap:6px;padding:8px 0;border-bottom:1px solid #e6ebe6;flex-wrap:wrap}
+.line .name{flex:1 1 120px;overflow-wrap:anywhere}
+.line input{width:70px;text-align:center;padding:8px}
+.total{display:flex;justify-content:space-between;font-size:25px;font-weight:bold;padding:12px 0}
+.row{display:flex;gap:8px}
+.row .main{flex:1}
+form{background:#fff;padding:14px;border-radius:14px;display:grid;gap:10px}
+.empty{text-align:center;color:#5d6b61;padding:14px}
+</style>
+</head>
+<body>
+<nav>
+  <button id="tabSell" class="on">البيع</button>
+  <button id="tabStock">المنتجات</button>
+</nav>
+<div id="warn" hidden>تنبيه: المتصفح لا يحفظ البيانات. ستضيع المنتجات عند إغلاق الصفحة.</div>
+
+<section id="sell">
+  <input id="search" placeholder="ابحث عن منتج" aria-label="ابحث عن منتج">
+  <div id="grid"></div>
+  <div id="cart">
+    <div id="lines"></div>
+    <div class="total"><span>المجموع</span><span id="total"></span></div>
+    <div class="row">
+      <button class="main" id="done">تم البيع</button>
+      <button class="red" id="clear">إفراغ</button>
+    </div>
+  </div>
+</section>
+
+<section id="stock" hidden>
+  <form id="form">
+    <b id="formTitle">إضافة منتج</b>
+    <label>اسم المنتج <input id="name" required></label>
+    <label>الثمن بالدرهم <input id="price" inputmode="decimal" required></label>
+    <label>الكمية المتوفرة <input id="qty" inputmode="decimal" required></label>
+    <div class="row">
+      <button class="main">حفظ</button>
+      <button type="button" id="cancel" hidden>إلغاء</button>
+    </div>
+  </form>
+  <div id="list"></div>
+  <div class="row" style="margin-top:16px">
+    <button id="backup">حفظ نسخة احتياطية</button>
+    <button id="restore">استرجاع نسخة</button>
+  </div>
+  <input type="file" id="file" accept=".json,application/json" hidden>
+</section>
+
+<script>
+const $ = id => document.getElementById(id);
+const KEY = "hanouti";
+let data = {products: [], cart: {}};
+let editing = null;
+
+try {
+  const saved = JSON.parse(localStorage.getItem(KEY));
+  if (saved && Array.isArray(saved.products)) {
+    data = {products: saved.products, cart: saved.cart || {}};
+  }
+} catch (e) { $("warn").hidden = false; }
+
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(data)); }
+  catch (e) { $("warn").hidden = false; }
+}
+const round = (n, d) => Math.round((n + Number.EPSILON) * 10 ** d) / 10 ** d;
+const money = n => n.toFixed(2) + " درهم";
+const find = id => data.products.find(p => p.id === id);
+
+// تقبل 2.5 و 2,5 والأرقام العربية
+function num(text) {
+  const t = String(text).trim()
+    .replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d))
+    .replace(/[,٫]/g, ".");
+  return t === "" ? NaN : Number(t);
+}
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+function btn(text, action, cls, label) {
+  const b = el("button", text, cls);
+  b.type = "button";
+  b.onclick = action;
+  if (label) b.setAttribute("aria-label", label);
+  return b;
+}
+
+function setQty(id, q) {
+  const p = find(id);
+  if (!p || !Number.isFinite(q)) return render();
+  if (q > p.qty) {
+    alert("الكمية المتوفرة من " + p.name + " هي " + p.qty);
+    q = p.qty;
+  }
+  q = round(q, 3);
+  if (q <= 0) delete data.cart[id];
+  else data.cart[id] = q;
+  render();
+}
+
+function render() {
+  save();
+  const word = $("search").value.trim().toLowerCase();
+  const shown = data.products.filter(p => p.name.toLowerCase().includes(word));
+
+  $("grid").replaceChildren(...shown.map(p => {
+    const left = round(p.qty - (data.cart[p.id] || 0), 3);
+    const c = btn("", () => setQty(p.id, (data.cart[p.id] || 0) + Math.min(1, left)), "card");
+    c.disabled = left <= 0;
+    c.append(el("b", p.name), el("span", money(p.price)),
+      el("small", left > 0 ? "الباقي: " + left : "نفد", left <= 5 ? "low" : ""));
+    return c;
+  }));
+  if (!shown.length) $("grid").append(el("div",
+    data.products.length ? "لا يوجد منتج بهذا الاسم" : "أضف منتجاتك من صفحة المنتجات", "empty"));
+
+  let total = 0;
+  const lines = Object.entries(data.cart).filter(([id]) => find(id)).map(([id, q]) => {
+    const p = find(id), sum = round(p.price * q, 2);
+    total += sum;
+    const line = el("div", undefined, "line"), input = el("input");
+    input.value = q;
+    input.inputMode = "decimal";
+    input.setAttribute("aria-label", "كمية " + p.name);
+    input.onchange = () => setQty(id, num(input.value));
+    line.append(el("span", p.name, "name"),
+      btn("−", () => setQty(id, q - 1), "", "إنقاص"), input,
+      btn("+", () => setQty(id, q + 1), "", "زيادة"),
+      el("b", money(sum)),
+      btn("حذف", () => setQty(id, 0), "red"));
+    return line;
+  });
+  $("lines").replaceChildren(...lines);
+  if (!lines.length) $("lines").append(el("div", "اضغط على منتج لإضافته", "empty"));
+  $("total").textContent = money(round(total, 2));
+  $("done").disabled = $("clear").disabled = !lines.length;
+
+  $("list").replaceChildren(...data.products.map(p => {
+    const line = el("div", undefined, "line");
+    line.append(el("span", p.name, "name"), el("b", money(p.price)),
+      el("span", "الكمية: " + p.qty, p.qty <= 5 ? "low" : ""),
+      btn("تعديل", () => startEdit(p)),
+      btn("حذف", () => {
+        if (!confirm("حذف " + p.name + "؟")) return;
+        data.products = data.products.filter(x => x.id !== p.id);
+        delete data.cart[p.id];
+        if (editing === p.id) resetForm();
+        render();
+      }, "red"));
+    return line;
+  }));
+}
+
+function startEdit(p) {
+  editing = p.id;
+  $("name").value = p.name;
+  $("price").value = p.price;
+  $("qty").value = p.qty;
+  $("formTitle").textContent = "تعديل المنتج";
+  $("cancel").hidden = false;
+  scrollTo(0, 0);
+}
+function resetForm() {
+  editing = null;
+  $("form").reset();
+  $("formTitle").textContent = "إضافة منتج";
+  $("cancel").hidden = true;
+}
+$("cancel").onclick = resetForm;
+
+$("form").onsubmit = e => {
+  e.preventDefault();
+  const name = $("name").value.trim();
+  const price = num($("price").value), qty = num($("qty").value);
+  if (!name || !Number.isFinite(price) || !Number.isFinite(qty) || price < 0 || qty < 0)
+    return alert("تأكد من الاسم والثمن والكمية");
+  if (data.products.some(p => p.name === name && p.id !== editing))
+    return alert("هذا المنتج موجود من قبل");
+  const values = {name, price: round(price, 2), qty: round(qty, 3)};
+  if (editing) {
+    Object.assign(find(editing), values);
+    if (data.cart[editing] > values.qty) {
+      if (values.qty > 0) data.cart[editing] = values.qty;
+      else delete data.cart[editing];
+    }
+  } else {
+    data.products.push({id: "p" + Date.now() + Math.random().toString(36).slice(2), ...values});
+  }
+  resetForm();
+  render();
+  $("name").focus();
+};
+
+$("done").onclick = () => {
+  if (!confirm("تأكيد البيع؟ المجموع: " + $("total").textContent)) return;
+  for (const [id, q] of Object.entries(data.cart)) {
+    const p = find(id);
+    if (p) p.qty = Math.max(0, round(p.qty - q, 3));
+  }
+  data.cart = {};
+  $("search").value = "";
+  render();
+};
+$("clear").onclick = () => {
+  if (confirm("إفراغ السلة؟")) { data.cart = {}; render(); }
+};
+$("search").oninput = render;
+
+function show(sell) {
+  $("sell").hidden = !sell;
+  $("stock").hidden = sell;
+  $("tabSell").classList.toggle("on", sell);
+  $("tabStock").classList.toggle("on", !sell);
+}
+$("tabSell").onclick = () => show(true);
+$("tabStock").onclick = () => show(false);
+
+$("backup").onclick = () => {
+  const a = el("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data.products)], {type: "application/json"}));
+  a.download = "hanouti-backup.json";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$("restore").onclick = () => $("file").click();
+$("file").onchange = async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  try {
+    const list = JSON.parse(await f.text());
+    if (!Array.isArray(list) || !list.every(p => p && typeof p.id === "string" &&
+        typeof p.name === "string" && Number.isFinite(p.price) && Number.isFinite(p.qty)))
+      throw new Error();
+    if (confirm("سيتم تعويض المنتجات الحالية. هل تريد المتابعة؟")) {
+      data = {products: list, cart: {}};
+      resetForm();
+      render();
+    }
+  } catch (err) { alert("هذا الملف غير صالح"); }
+  e.target.value = "";
+};
+
+render();
+</script>
+</body>
+</html>
