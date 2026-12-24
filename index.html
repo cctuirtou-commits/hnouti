@@ -18,6 +18,7 @@ nav button.on{background:#fff;color:#17694a}
 section{max-width:900px;margin:auto;padding:12px}
 [hidden]{display:none!important}
 #warn{background:#fbe3df;color:#a32b18;padding:12px;text-align:center}
+#addNew{width:100%;margin-bottom:10px;font-weight:bold}
 #grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(135px,1fr));gap:10px;margin-top:12px}
 .card{background:#fff;border:1px solid #d5ddd5;text-align:center;min-height:105px}
 .card b,.card span,.card small{display:block;margin:4px 0;overflow-wrap:anywhere}
@@ -49,6 +50,7 @@ dialog::backdrop{background:#0008}
 <div id="warn" hidden>تنبيه: تعذر حفظ البيانات. قد تكون الذاكرة ممتلئة أو المتصفح يمنع الحفظ.</div>
 
 <section id="sell">
+  <button id="addNew" class="main">+ إضافة منتج</button>
   <input id="search" placeholder="ابحث عن منتج" aria-label="ابحث عن منتج">
   <div id="grid"></div>
   <div id="cart">
@@ -71,7 +73,7 @@ dialog::backdrop{background:#0008}
         <option value="kg">بالكيلو</option>
       </select>
     </label>
-    <label><span id="priceText"></span> <input id="price" inputmode="decimal" required></label>
+    <label><span id="priceText"></span> <input id="price" inputmode="decimal" placeholder="مثال: 700" required></label>
     <label><span id="qtyText"></span> <input id="qty" inputmode="decimal" required></label>
     <label>صورة المنتج (اختياري) <input type="file" id="photo" accept="image/*"></label>
     <div>
@@ -96,7 +98,7 @@ dialog::backdrop{background:#0008}
     <b id="weighTitle"></b>
     <div class="quick" id="quick"></div>
     <label>الوزن بالكيلو <input id="kg" inputmode="decimal"></label>
-    <label>أو المبلغ بالدرهم <input id="dh" inputmode="decimal"></label>
+    <label>أو المبلغ بالسنتيم <input id="cash" inputmode="decimal"></label>
     <div class="row">
       <button class="main">إضافة</button>
       <button type="button" id="weighCancel">إلغاء</button>
@@ -124,7 +126,9 @@ function save() {
   } catch (e) { $("warn").hidden = false; }
 }
 const round = (n, d) => Math.round((n + Number.EPSILON) * 10 ** d) / 10 ** d;
-const money = n => n.toFixed(2) + " درهم";
+// الأثمنة محفوظة بالدرهم وتظهر بالسنتيم
+const cents = n => Math.round(n * 100);
+const money = n => cents(n) + " سنتيم";
 const find = id => data.products.find(p => p.id === id);
 const isKg = p => p.unit === "kg";
 const priceOf = p => money(p.price) + (isKg(p) ? " / كغ" : "");
@@ -167,235 +171,4 @@ function setQty(id, q) {
     q = p.qty;
   }
   q = round(q, 3);
-  if (q <= 0) delete data.cart[id];
-  else data.cart[id] = q;
-  render();
-}
-
-function render() {
-  save();
-  const word = $("search").value.trim().toLowerCase();
-  const shown = data.products.filter(p => p.name.toLowerCase().includes(word));
-
-  $("grid").replaceChildren(...shown.map(p => {
-    const inCart = data.cart[p.id] || 0;
-    const left = round(p.qty - inCart, 3);
-    const c = btn("", () => isKg(p) ? weigh(p) : setQty(p.id, inCart + Math.min(1, left)), "card");
-    c.disabled = left <= 0;
-    addPic(c, p);
-    c.append(el("b", p.name), el("span", priceOf(p)),
-      el("small", left > 0 ? "الباقي: " + amount(p, left) : "نفد", left <= 5 ? "low" : ""));
-    return c;
-  }));
-  if (!shown.length) $("grid").append(el("div",
-    data.products.length ? "لا يوجد منتج بهذا الاسم" : "أضف منتجاتك من صفحة المنتجات", "empty"));
-
-  let total = 0;
-  const lines = Object.entries(data.cart).filter(([id]) => find(id)).map(([id, q]) => {
-    const p = find(id), sum = round(p.price * q, 2), step = isKg(p) ? 0.1 : 1;
-    total += sum;
-    const line = el("div", undefined, "line"), input = el("input");
-    input.value = q;
-    input.inputMode = "decimal";
-    input.setAttribute("aria-label", "كمية " + p.name);
-    input.onchange = () => setQty(id, num(input.value));
-    line.append(el("span", p.name + (isKg(p) ? " (كغ)" : ""), "name"),
-      btn("−", () => setQty(id, q - step), "", "إنقاص"), input,
-      btn("+", () => setQty(id, q + step), "", "زيادة"),
-      el("b", money(sum)),
-      btn("حذف", () => setQty(id, 0), "red"));
-    return line;
-  });
-  $("lines").replaceChildren(...lines);
-  if (!lines.length) $("lines").append(el("div", "اضغط على منتج لإضافته", "empty"));
-  $("total").textContent = money(round(total, 2));
-  $("done").disabled = $("clear").disabled = !lines.length;
-
-  $("list").replaceChildren(...data.products.map(p => {
-    const line = el("div", undefined, "line");
-    addPic(line, p);
-    line.append(el("span", p.name, "name"), el("b", priceOf(p)),
-      el("span", "الكمية: " + amount(p, p.qty), p.qty <= 5 ? "low" : ""),
-      btn("تعديل", () => startEdit(p)),
-      btn("حذف", () => {
-        if (!confirm("حذف " + p.name + "؟")) return;
-        data.products = data.products.filter(x => x.id !== p.id);
-        delete data.cart[p.id];
-        if (editing === p.id) resetForm();
-        render();
-      }, "red"));
-    return line;
-  }));
-}
-
-// البيع بالكيلو
-function weigh(p) {
-  weighing = p;
-  $("weighTitle").textContent = p.name + " - " + priceOf(p);
-  $("kg").value = $("dh").value = "";
-  $("weighBox").showModal();
-  $("kg").focus();
-}
-function fromKg() {
-  const q = num($("kg").value);
-  $("dh").value = Number.isFinite(q) ? round(q * weighing.price, 2) : "";
-}
-$("kg").oninput = fromKg;
-$("dh").oninput = () => {
-  const d = num($("dh").value);
-  $("kg").value = Number.isFinite(d) && weighing.price > 0 ? round(d / weighing.price, 3) : "";
-};
-[["100 غرام", 0.1], ["250 غرام", 0.25], ["500 غرام", 0.5], ["1 كيلو", 1]].forEach(([text, q]) =>
-  $("quick").append(btn(text, () => { $("kg").value = q; fromKg(); })));
-$("weighCancel").onclick = () => $("weighBox").close();
-$("weighForm").onsubmit = e => {
-  e.preventDefault();
-  const q = num($("kg").value), old = data.cart[weighing.id] || 0;
-  if (!Number.isFinite(q) || q <= 0) return alert("اكتب الوزن أو المبلغ");
-  const left = round(weighing.qty - old, 3);
-  if (q > left) return alert("الباقي هو " + left + " كغ فقط");
-  $("weighBox").close();
-  setQty(weighing.id, old + q);
-};
-
-// الصور
-function setPhoto(src) {
-  photo = src || "";
-  $("preview").hidden = $("noPhoto").hidden = !photo;
-  if (photo) $("preview").src = photo;
-  else $("preview").removeAttribute("src");
-}
-$("noPhoto").onclick = () => { $("photo").value = ""; setPhoto(""); };
-$("photo").onchange = () => {
-  const file = $("photo").files[0];
-  if (!file) return;
-  const url = URL.createObjectURL(file), img = new Image();
-  img.onload = () => {
-    const size = 160, side = Math.min(img.width, img.height);
-    const canvas = el("canvas");
-    canvas.width = canvas.height = size;
-    const c = canvas.getContext("2d");
-    c.fillStyle = "#fff";
-    c.fillRect(0, 0, size, size);
-    c.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
-    setPhoto(canvas.toDataURL("image/jpeg", 0.7));
-    URL.revokeObjectURL(url);
-  };
-  img.onerror = () => {
-    URL.revokeObjectURL(url);
-    $("photo").value = "";
-    alert("تعذر فتح الصورة. استعمل صورة JPG أو PNG");
-  };
-  img.src = url;
-};
-
-// إضافة وتعديل المنتجات
-function syncUnit() {
-  const kg = $("unit").value === "kg";
-  $("priceText").textContent = kg ? "ثمن الكيلو بالدرهم" : "الثمن بالدرهم";
-  $("qtyText").textContent = kg ? "الكمية المتوفرة بالكيلو" : "الكمية المتوفرة";
-}
-$("unit").onchange = syncUnit;
-
-function startEdit(p) {
-  editing = p.id;
-  $("name").value = p.name;
-  $("price").value = p.price;
-  $("qty").value = p.qty;
-  $("unit").value = isKg(p) ? "kg" : "piece";
-  $("photo").value = "";
-  setPhoto(p.img);
-  syncUnit();
-  $("formTitle").textContent = "تعديل المنتج";
-  $("cancel").hidden = false;
-  scrollTo(0, 0);
-}
-function resetForm() {
-  editing = null;
-  $("form").reset();
-  setPhoto("");
-  syncUnit();
-  $("formTitle").textContent = "إضافة منتج";
-  $("cancel").hidden = true;
-}
-$("cancel").onclick = resetForm;
-
-$("form").onsubmit = e => {
-  e.preventDefault();
-  const name = $("name").value.trim();
-  const price = num($("price").value), qty = num($("qty").value);
-  if (!name || !Number.isFinite(price) || !Number.isFinite(qty) || price < 0 || qty < 0)
-    return alert("تأكد من الاسم والثمن والكمية");
-  if (data.products.some(p => p.name === name && p.id !== editing))
-    return alert("هذا المنتج موجود من قبل");
-  const values = {name, price: round(price, 2), qty: round(qty, 3), unit: $("unit").value, img: photo};
-  if (editing) {
-    Object.assign(find(editing), values);
-    if (data.cart[editing] > values.qty) {
-      if (values.qty > 0) data.cart[editing] = values.qty;
-      else delete data.cart[editing];
-    }
-  } else {
-    data.products.push({id: "p" + Date.now() + Math.random().toString(36).slice(2), ...values});
-  }
-  resetForm();
-  render();
-  $("name").focus();
-};
-
-// أزرار البيع
-$("done").onclick = () => {
-  if (!confirm("تأكيد البيع؟ المجموع: " + $("total").textContent)) return;
-  for (const [id, q] of Object.entries(data.cart)) {
-    const p = find(id);
-    if (p) p.qty = Math.max(0, round(p.qty - q, 3));
-  }
-  data.cart = {};
-  $("search").value = "";
-  render();
-};
-$("clear").onclick = () => {
-  if (confirm("إفراغ السلة؟")) { data.cart = {}; render(); }
-};
-$("search").oninput = render;
-
-function show(sell) {
-  $("sell").hidden = !sell;
-  $("stock").hidden = sell;
-  $("tabSell").classList.toggle("on", sell);
-  $("tabStock").classList.toggle("on", !sell);
-}
-$("tabSell").onclick = () => show(true);
-$("tabStock").onclick = () => show(false);
-
-// النسخة الاحتياطية
-$("backup").onclick = () => {
-  const a = el("a");
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(data.products)], {type: "application/json"}));
-  a.download = "hanouti-backup.json";
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-};
-$("restore").onclick = () => $("file").click();
-$("file").onchange = async e => {
-  const f = e.target.files[0];
-  if (!f) return;
-  try {
-    const list = JSON.parse(await f.text());
-    if (!Array.isArray(list) || !list.every(p => p && typeof p.id === "string" &&
-        typeof p.name === "string" && Number.isFinite(p.price) && Number.isFinite(p.qty)))
-      throw new Error();
-    if (confirm("سيتم تعويض المنتجات الحالية. هل تريد المتابعة؟")) {
-      data = {products: list, cart: {}};
-      resetForm();
-      render();
-    }
-  } catch (err) { alert("هذا الملف غير صالح"); }
-  e.target.value = "";
-};
-
-syncUnit();
-render();
-</script>
-</body>
-</html>
+  if (q
