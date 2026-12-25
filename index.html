@@ -1,40 +1,30 @@
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    function isAdmin() {
-      return request.auth != null
-        && request.auth.token.email == 'admin@hanouti-88acb.firebaseapp.com';
-    }
-    function isSeller() {
-      return request.auth != null
-        && request.auth.token.email in [
-          'vendeur@hanouti-88acb.firebaseapp.com',
-          'vendeur2@hanouti-88acb.firebaseapp.com'
-        ];
-    }
-
-    match /products/{id} {
-      allow read: if isAdmin() || isSeller();
-      allow create, delete: if isAdmin();
-      allow update: if isAdmin() || (
-        isSeller()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['qty', 'sold'])
-        && request.resource.data.qty is number
-        && request.resource.data.sold is number
-        && request.resource.data.qty <= resource.data.qty
-      );
-    }
-
-    match /costs/{id} {
-      allow read, write: if isAdmin();
-    }
-
-    match /sales/{id} {
-      allow create: if (isAdmin() || isSeller())
-        && request.resource.data.by == request.auth.token.email
-        && request.resource.data.total is number
-        && request.resource.data.total >= 0;
-      allow read, delete: if isAdmin();
-    }
-  }
-}
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>حانوتي</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:Tahoma,Arial,sans-serif;background:#f3f5f2;color:#1d2a22;font-size:17px}
+button,input,select{font:inherit}
+button{border:0;border-radius:10px;padding:10px 14px;cursor:pointer;background:#e1e7e0;color:#1d2a22}
+.main{background:#17694a;color:#fff}
+.red{background:#fbe3df;color:#a32b18}
+input,select{width:100%;padding:11px;border:1px solid #b9c4bb;border-radius:10px;background:#fff}
+nav{display:flex;gap:8px;padding:10px;background:#17694a;position:sticky;top:0;z-index:2}
+nav button{flex:1;background:transparent;color:#fff;font-weight:bold}
+nav button.on{background:#fff;color:#17694a}
+section{max-width:1000px;margin:auto;padding:12px}
+[hidden]{display:none!important}
+.note{background:#fbe3df;color:#a32b18;padding:12px;text-align:center;font-weight:bold}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:10px;margin-top:12px}
+.card{background:#fff;border:1px solid #d5ddd5;padding:8px;text-align:center}
+.card:disabled{opacity:.5;cursor:not-allowed}
+.card b,.card span,.card small{display:block;margin:5px 0;overflow-wrap:anywhere}
+.card span{color:#17694a;font-weight:bold}
+.pic,.nopic{display:block;width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;background:#e8eee8}
+.line .pic,#preview{width:56px;height:56px}
+.low{color:#a32b18;font-weight:bold}
+.good{color:#17694a;font-weight:bold}
+#cart{position:sticky;bottom:0;background:#fff;border:1px solid #b9c4bb;border-radius:14px;padding:12px;margin-top
