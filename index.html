@@ -17,7 +17,7 @@ nav button{flex:1;background:transparent;color:#fff;font-weight:bold}
 nav button.on{background:#fff;color:#17694a}
 section{max-width:1000px;margin:auto;padding:12px}
 [hidden]{display:none!important}
-#broken,#warn{background:#fbe3df;color:#a32b18;padding:12px;text-align:center;font-weight:bold}
+.note{background:#fbe3df;color:#a32b18;padding:12px;text-align:center;font-weight:bold}
 #grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:10px;margin-top:12px}
 .card{background:#fff;border:1px solid #d5ddd5;padding:8px;text-align:center}
 .card:disabled{opacity:.5;cursor:not-allowed}
@@ -35,6 +35,7 @@ section{max-width:1000px;margin:auto;padding:12px}
 .row{display:flex;gap:8px}
 .row .main{flex:1}
 form,.box{background:#fff;padding:14px;border-radius:14px;display:grid;gap:10px;margin-bottom:14px}
+#login form{max-width:360px;margin:8vh auto}
 .empty{text-align:center;color:#5d6b61;padding:14px}
 dialog{border:0;border-radius:14px;padding:0;width:min(340px,92vw)}
 dialog::backdrop{background:#0008}
@@ -43,14 +44,25 @@ dialog form{margin:0}
 </style>
 </head>
 <body>
-<nav>
+<nav id="nav" hidden>
   <button id="tabSell" class="on">البيع</button>
   <button id="tabAdmin">الإدارة</button>
+  <button id="logout">خروج</button>
 </nav>
-<div id="broken">الكود ناقص أو فيه خطأ. أعد نسخه كاملا.</div>
-<div id="warn" hidden>تنبيه: تعذر حفظ البيانات. قد تكون الذاكرة ممتلئة أو المتصفح يمنع الحفظ.</div>
+<div id="broken" class="note">جاري التحميل... إذا بقيت هذه الرسالة فالكود ناقص أو لا يوجد إنترنت.</div>
+<div id="offline" class="note" hidden>لا يوجد إنترنت. ستُرسل المبيعات عند رجوع الاتصال.</div>
+<div id="error" class="note" hidden></div>
 
-<section id="sell">
+<section id="login" hidden>
+  <form id="loginForm">
+    <b>الدخول إلى حانوتي</b>
+    <label>اسم المستخدم <input id="user" autocapitalize="none" autocomplete="username" required></label>
+    <label>كلمة السر <input id="pass" type="password" autocomplete="current-password" required></label>
+    <button class="main" id="enter">دخول</button>
+  </form>
+</section>
+
+<section id="sell" hidden>
   <input id="search" placeholder="ابحث عن منتج" aria-label="ابحث عن منتج">
   <div id="grid"></div>
   <div id="cart">
@@ -68,6 +80,7 @@ dialog form{margin:0}
     <label>المبيعات في يوم <input type="date" id="day"></label>
     <div class="total"><span>المداخيل</span><span id="dayTotal"></span></div>
     <div id="dayCount"></div>
+    <details><summary>تفاصيل المبيعات</summary><div id="sales"></div></details>
   </div>
   <form id="form">
     <b id="formTitle">إضافة منتج</b>
@@ -91,24 +104,7 @@ dialog form{margin:0}
     </div>
   </form>
   <div class="box" id="list"></div>
-  <div class="row">
-    <button id="backup">حفظ نسخة احتياطية</button>
-    <button id="restore">استرجاع نسخة</button>
-    <button id="newPin">تغيير الرمز</button>
-  </div>
-  <input type="file" id="file" accept=".json,application/json" hidden>
 </section>
-
-<dialog id="pinBox">
-  <form id="pinForm">
-    <b id="pinTitle"></b>
-    <input id="pin" inputmode="numeric" autocomplete="off" aria-label="الرمز السري">
-    <div class="row">
-      <button class="main">دخول</button>
-      <button type="button" id="pinCancel">إلغاء</button>
-    </div>
-  </form>
-</dialog>
 
 <dialog id="weighBox">
   <form id="weighForm">
@@ -123,48 +119,59 @@ dialog form{margin:0}
   </form>
 </dialog>
 
-<script>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut }
+  from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
+  collection, doc, query, where, onSnapshot, setDoc, updateDoc, deleteDoc, writeBatch, increment }
+  from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const app = initializeApp({
+  apiKey: "AIzaSyAcK7rrfqvfI_6mqMttUMyAlRlns9ghELs",
+  authDomain: "hanouti-88acb.firebaseapp.com",
+  projectId: "hanouti-88acb",
+  storageBucket: "hanouti-88acb.firebasestorage.app",
+  messagingSenderId: "67045498416",
+  appId: "1:67045498416:web:d8c5a0e2b39082fd9ad7f5"
+});
+const auth = getAuth(app);
+const db = initializeFirestore(app, {
+  localCache: persistentLocalCache({tabManager: persistentMultipleTabManager()})
+});
+const DOMAIN = "@hanouti-88acb.firebaseapp.com";
+const CART = "hanouti-cart";
+
 const $ = id => document.getElementById(id);
-const KEY = "hanouti";
-let data = {products: [], cart: {}, days: {}, pin: ""};
-let editing = null, photo = "", weighing = null, settingPin = false;
+let products = [], sales = [], cart = {}, isAdmin = false;
+let editing = null, editQty = 0, photo = "", weighing = null, day = "";
+let stopProducts = null, stopSales = null;
+try { cart = JSON.parse(localStorage.getItem(CART)) || {}; } catch (e) { cart = {}; }
 
-try {
-  const saved = JSON.parse(localStorage.getItem(KEY));
-  if (saved && Array.isArray(saved.products)) {
-    data = {products: saved.products, cart: saved.cart || {},
-      days: saved.days || {}, pin: saved.pin || ""};
-  }
-} catch (e) { $("warn").hidden = false; }
-
-function save() {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(data));
-    $("warn").hidden = true;
-  } catch (e) { $("warn").hidden = false; }
-}
+// أدوات
 const round = (n, d) => Math.round((n + Number.EPSILON) * 10 ** d) / 10 ** d;
-const cents = n => Math.round(n * 100);
-const money = n => cents(n) + " سنتيم";
-const find = id => data.products.find(p => p.id === id);
+const money = n => Math.round(n) + " سنتيم";
+const find = id => products.find(p => p.id === id);
 const isKg = p => p.unit === "kg";
 const priceOf = p => money(p.price) + (isKg(p) ? " / كغ" : "");
 const amount = (p, q) => round(q, 3) + (isKg(p) ? " كغ" : "");
-const digits = text => String(text).trim()
-  .replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d));
 const pad = n => String(n).padStart(2, "0");
 
 function num(text) {
-  const t = digits(text).replace(/[,٫]/g, ".");
+  const t = String(text).trim()
+    .replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d))
+    .replace(/[,٫]/g, ".");
   return t === "" ? NaN : Number(t);
 }
 function today() {
   const d = new Date();
   return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
 }
-function soldOn(day, id) {
-  const d = data.days[day];
-  return d ? d.items[id] || 0 : 0;
+function fail(e) {
+  $("error").textContent = e.code === "permission-denied"
+    ? "لا يوجد إذن. تحقق من القواعد ومن الحساب."
+    : "وقع خطأ: " + (e.code || e.message);
+  $("error").hidden = false;
 }
 function el(tag, text, cls) {
   const e = document.createElement(tag);
@@ -186,286 +193,13 @@ function pic(p) {
   img.alt = "";
   return img;
 }
-
-function setQty(id, q) {
-  const p = find(id);
-  if (!p || !Number.isFinite(q)) return render();
-  if (q > p.qty) {
-    alert("الكمية المتوفرة من " + p.name + " هي " + amount(p, p.qty));
-    q = p.qty;
-  }
-  q = round(q, 3);
-  if (q > 0) data.cart[id] = q;
-  else delete data.cart[id];
-  render();
+function soldInDay(id) {
+  let n = 0;
+  for (const s of sales) for (const i of s.items) if (i.id === id) n += i.q;
+  return n;
 }
 
-function render() {
-  save();
-  const word = $("search").value.trim().toLowerCase();
-  const shown = data.products.filter(p => p.name.toLowerCase().includes(word));
-
-  $("grid").replaceChildren(...shown.map(p => {
-    const inCart = data.cart[p.id] || 0;
-    const left = round(p.qty - inCart, 3);
-    const c = btn("", () => isKg(p) ? weigh(p) : setQty(p.id, inCart + Math.min(1, left)), "card");
-    c.disabled = !(left > 0);
-    c.append(pic(p), el("b", p.name), el("span", priceOf(p)),
-      el("small", "بعت اليوم: " + amount(p, soldOn(today(), p.id) + inCart)),
-      el("small", left > 0 ? "الباقي: " + amount(p, left) : "نفد", left > 5 ? "" : "low"));
-    return c;
-  }));
-  if (!shown.length) $("grid").append(el("div",
-    data.products.length ? "لا يوجد منتج بهذا الاسم" : "أضف المنتجات من الإدارة", "empty"));
-
-  let total = 0;
-  const lines = Object.entries(data.cart).filter(([id]) => find(id)).map(([id, q]) => {
-    const p = find(id), sum = round(p.price * q, 2), step = isKg(p) ? 0.1 : 1;
-    total += sum;
-    const line = el("div", undefined, "line"), input = el("input");
-    input.value = q;
-    input.inputMode = "decimal";
-    input.setAttribute("aria-label", "كمية " + p.name);
-    input.onchange = () => setQty(id, num(input.value));
-    line.append(el("span", p.name + (isKg(p) ? " (كغ)" : ""), "name"),
-      btn("−", () => setQty(id, q - step), "", "إنقاص"), input,
-      btn("+", () => setQty(id, q + step), "", "زيادة"),
-      el("b", money(sum)),
-      btn("حذف", () => setQty(id, 0), "red"));
-    return line;
-  });
-  $("lines").replaceChildren(...lines);
-  if (!lines.length) $("lines").append(el("div", "اضغط على منتج لإضافته", "empty"));
-  $("total").textContent = money(total);
-  $("done").disabled = $("clear").disabled = !lines.length;
-
-  const day = $("day").value || today(), report = data.days[day];
-  $("dayTotal").textContent = money(report ? report.total : 0);
-  $("dayCount").textContent = "عدد المبيعات: " + (report ? report.count : 0);
-
-  $("list").replaceChildren(...data.products.map(p => {
-    const line = el("div", undefined, "line");
-    if (p.img) line.append(pic(p));
-    line.append(el("span", p.name, "name"), el("span", priceOf(p)),
-      el("span", "بعت في هذا اليوم: " + amount(p, soldOn(day, p.id))),
-      el("span", "مجموع ما بعت: " + amount(p, p.sold || 0)),
-      el("span", "الباقي: " + amount(p, p.qty), p.qty > 5 ? "" : "low"),
-      btn("تعديل", () => startEdit(p)),
-      btn("حذف", () => {
-        if (!confirm("حذف " + p.name + "؟")) return;
-        data.products = data.products.filter(x => x.id !== p.id);
-        delete data.cart[p.id];
-        if (editing === p.id) resetForm();
-        render();
-      }, "red"));
-    return line;
-  }));
-  if (!data.products.length) $("list").append(el("div", "لا توجد منتجات بعد", "empty"));
-}
-
-$("done").onclick = () => {
-  if (!confirm("تأكيد البيع؟ المجموع: " + $("total").textContent)) return;
-  const key = today();
-  const day = data.days[key] || {total: 0, count: 0, items: {}};
-  for (const [id, q] of Object.entries(data.cart)) {
-    const p = find(id);
-    if (!p) continue;
-    p.qty = Math.max(0, round(p.qty - q, 3));
-    p.sold = round((p.sold || 0) + q, 3);
-    day.items[id] = round((day.items[id] || 0) + q, 3);
-    day.total = round(day.total + round(p.price * q, 2), 2);
-  }
-  day.count += 1;
-  data.days[key] = day;
-  data.cart = {};
-  $("search").value = "";
-  render();
-};
-$("clear").onclick = () => {
-  if (confirm("إفراغ السلة؟")) { data.cart = {}; render(); }
-};
-$("search").oninput = render;
-
-function show(admin) {
-  $("sell").hidden = admin;
-  $("admin").hidden = !admin;
-  $("tabSell").classList.toggle("on", !admin);
-  $("tabAdmin").classList.toggle("on", admin);
-  if (admin) $("day").value = today();
-  render();
-}
-function askPin(create) {
-  settingPin = create;
-  $("pinTitle").textContent = create ? "اختر رمزا سريا للإدارة (4 أرقام أو أكثر)" : "أدخل الرمز السري";
-  $("pin").type = create ? "text" : "password";
-  $("pin").value = "";
-  $("pinBox").showModal();
-  $("pin").focus();
-}
-$("tabSell").onclick = () => { resetForm(); show(false); };
-$("tabAdmin").onclick = () => { if ($("admin").hidden) askPin(!data.pin); };
-$("newPin").onclick = () => askPin(true);
-$("pinCancel").onclick = () => $("pinBox").close();
-$("pinForm").onsubmit = e => {
+// الدخول والخروج
+$("loginForm").onsubmit = async e => {
   e.preventDefault();
-  const code = digits($("pin").value);
-  if (settingPin) {
-    if (!/^[0-9]{4,}$/.test(code)) return alert("الرمز يجب أن يكون 4 أرقام أو أكثر");
-    data.pin = code;
-  } else if (code !== data.pin) {
-    $("pin").value = "";
-    return alert("الرمز غير صحيح");
-  }
-  $("pinBox").close();
-  show(true);
-};
-$("day").onchange = render;
-
-function weigh(p) {
-  weighing = p;
-  $("weighTitle").textContent = p.name + " - " + priceOf(p);
-  $("kg").value = $("cash").value = "";
-  $("weighBox").showModal();
-  $("kg").focus();
-}
-function fromKg() {
-  const q = num($("kg").value);
-  $("cash").value = Number.isFinite(q) ? cents(q * weighing.price) : "";
-}
-$("kg").oninput = fromKg;
-$("cash").oninput = () => {
-  const d = num($("cash").value);
-  $("kg").value = Number.isFinite(d) && weighing.price > 0 ? round(d / 100 / weighing.price, 3) : "";
-};
-[["100 غرام", 0.1], ["250 غرام", 0.25], ["500 غرام", 0.5], ["1 كيلو", 1]].forEach(([text, q]) =>
-  $("quick").append(btn(text, () => { $("kg").value = q; fromKg(); })));
-$("weighCancel").onclick = () => $("weighBox").close();
-$("weighForm").onsubmit = e => {
-  e.preventDefault();
-  const q = num($("kg").value), old = data.cart[weighing.id] || 0;
-  if (!(q > 0) || !Number.isFinite(q)) return alert("اكتب الوزن أو المبلغ");
-  const left = round(weighing.qty - old, 3);
-  if (q > left) return alert("الباقي هو " + left + " كغ فقط");
-  $("weighBox").close();
-  setQty(weighing.id, old + q);
-};
-
-function setPhoto(src) {
-  photo = src || "";
-  $("preview").hidden = $("noPhoto").hidden = !photo;
-  if (photo) $("preview").src = photo;
-  else $("preview").removeAttribute("src");
-}
-$("noPhoto").onclick = () => { $("photo").value = ""; setPhoto(""); };
-$("photo").onchange = () => {
-  const file = $("photo").files[0];
-  if (!file) return;
-  const url = URL.createObjectURL(file), img = new Image();
-  img.onload = () => {
-    const size = 200, side = Math.min(img.width, img.height);
-    const canvas = el("canvas");
-    canvas.width = canvas.height = size;
-    const c = canvas.getContext("2d");
-    c.fillStyle = "#fff";
-    c.fillRect(0, 0, size, size);
-    c.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
-    setPhoto(canvas.toDataURL("image/jpeg", 0.7));
-    URL.revokeObjectURL(url);
-  };
-  img.onerror = () => {
-    URL.revokeObjectURL(url);
-    $("photo").value = "";
-    alert("تعذر فتح الصورة. استعمل صورة JPG أو PNG");
-  };
-  img.src = url;
-};
-
-function syncUnit() {
-  const kg = $("unit").value === "kg";
-  $("priceText").textContent = kg ? "ثمن الكيلو بالسنتيم" : "الثمن بالسنتيم";
-  $("qtyText").textContent = kg ? "الكمية المتوفرة بالكيلو" : "الكمية المتوفرة";
-}
-$("unit").onchange = syncUnit;
-
-function startEdit(p) {
-  editing = p.id;
-  $("name").value = p.name;
-  $("price").value = cents(p.price);
-  $("qty").value = p.qty;
-  $("unit").value = isKg(p) ? "kg" : "piece";
-  $("photo").value = "";
-  setPhoto(p.img);
-  syncUnit();
-  $("formTitle").textContent = "تعديل المنتج";
-  $("cancel").hidden = false;
-  $("form").scrollIntoView();
-}
-function resetForm() {
-  editing = null;
-  $("form").reset();
-  setPhoto("");
-  syncUnit();
-  $("formTitle").textContent = "إضافة منتج";
-  $("cancel").hidden = true;
-}
-$("cancel").onclick = resetForm;
-
-$("form").onsubmit = e => {
-  e.preventDefault();
-  const name = $("name").value.trim();
-  const price = num($("price").value), qty = num($("qty").value);
-  if (!name || !Number.isFinite(price) || !Number.isFinite(qty) || 0 > price || 0 > qty)
-    return alert("تأكد من الاسم والثمن والكمية");
-  if (data.products.some(p => p.name === name && p.id !== editing))
-    return alert("هذا المنتج موجود من قبل");
-  const values = {name, price: Math.round(price) / 100, qty: round(qty, 3),
-    unit: $("unit").value, img: photo};
-  if (editing) {
-    Object.assign(find(editing), values);
-    if (data.cart[editing] > values.qty) {
-      if (values.qty > 0) data.cart[editing] = values.qty;
-      else delete data.cart[editing];
-    }
-  } else {
-    data.products.push({id: "p" + Date.now() + Math.random().toString(36).slice(2), sold: 0, ...values});
-  }
-  resetForm();
-  render();
-  $("name").focus();
-};
-
-$("backup").onclick = () => {
-  const a = el("a");
-  a.href = URL.createObjectURL(new Blob(
-    [JSON.stringify({products: data.products, days: data.days})], {type: "application/json"}));
-  a.download = "hanouti-backup.json";
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-};
-$("restore").onclick = () => $("file").click();
-$("file").onchange = async e => {
-  const f = e.target.files[0];
-  if (!f) return;
-  try {
-    const got = JSON.parse(await f.text());
-    const list = Array.isArray(got) ? got : got.products;
-    if (!Array.isArray(list) || !list.every(p => p && typeof p.id === "string" &&
-        typeof p.name === "string" && Number.isFinite(p.price) && Number.isFinite(p.qty)))
-      throw new Error();
-    if (confirm("سيتم تعويض المنتجات والمبيعات الحالية. هل تريد المتابعة؟")) {
-      data = {products: list, cart: {}, days: got.days || {}, pin: data.pin};
-      resetForm();
-      render();
-    }
-  } catch (err) { alert("هذا الملف غير صالح"); }
-  e.target.value = "";
-};
-
-$("day").value = today();
-syncUnit();
-render();
-$("broken").hidden = true;
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
-</script>
-</body>
-</html>
+  const name = $("user").value.trim().toLowerCase();
