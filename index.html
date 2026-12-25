@@ -203,3 +203,323 @@ function soldInDay(id) {
 $("loginForm").onsubmit = async e => {
   e.preventDefault();
   const name = $("user").value.trim().toLowerCase();
+  $("enter").disabled = true;
+  $("error").hidden = true;
+  try {
+    await signInWithEmailAndPassword(auth, name.includes("@") ? name : name + DOMAIN, $("pass").value);
+    $("loginForm").reset();
+  } catch (err) {
+    if (err.code === "auth/network-request-failed") alert("لا يوجد إنترنت");
+    else if (err.code === "auth/too-many-requests") alert("محاولات كثيرة. انتظر قليلا.");
+    else if (err.code === "auth/operation-not-allowed") alert("فعّل الدخول بالبريد وكلمة السر في Firebase");
+    else alert("اسم المستخدم أو كلمة السر غير صحيحة");
+  }
+  $("enter").disabled = false;
+};
+$("logout").onclick = () => {
+  if (!navigator.onLine) return alert("لا تخرج بدون إنترنت حتى تُرسل المبيعات");
+  if (confirm("هل تريد الخروج؟")) signOut(auth).catch(fail);
+};
+onAuthStateChanged(auth, user => {
+  if (stopProducts) stopProducts();
+  if (stopSales) stopSales();
+  stopProducts = stopSales = null;
+  products = [];
+  sales = [];
+  isAdmin = !!user && user.email === "admin" + DOMAIN;
+  $("login").hidden = !!user;
+  $("nav").hidden = !user;
+  $("tabAdmin").hidden = !isAdmin;
+  $("sell").hidden = !user;
+  $("admin").hidden = true;
+  if (!user) return;
+  stopProducts = onSnapshot(collection(db, "products"), snap => {
+    products = snap.docs.map(d => ({...d.data(), id: d.id}))
+      .sort((a, b) => a.name.localeCompare(b.name, "ar"));
+    render();
+  }, fail);
+  show(false);
+});
+
+function setDay(d) {
+  day = d || today();
+  $("day").value = day;
+  if (stopSales) stopSales();
+  stopSales = null;
+  sales = [];
+  if (isAdmin) {
+    stopSales = onSnapshot(query(collection(db, "sales"), where("day", "==", day)), snap => {
+      sales = snap.docs.map(d => ({...d.data(), id: d.id})).sort((a, b) => b.time - a.time);
+      render();
+    }, fail);
+  }
+  render();
+}
+function show(admin) {
+  $("sell").hidden = admin;
+  $("admin").hidden = !admin;
+  $("tabSell").classList.toggle("on", !admin);
+  $("tabAdmin").classList.toggle("on", admin);
+  setDay(today());
+}
+$("tabSell").onclick = () => { resetForm(); show(false); };
+$("tabAdmin").onclick = () => { if (isAdmin) show(true); };
+$("day").onchange = () => setDay($("day").value);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && auth.currentUser && !$("sell").hidden && day !== today()) setDay(today());
+});
+
+// العرض
+function render() {
+  renderGrid();
+  const a = document.activeElement;
+  if (!(a && a.tagName === "INPUT" && $("lines").contains(a))) renderCart();
+  if (isAdmin) renderAdmin();
+}
+function renderGrid() {
+  const word = $("search").value.trim().toLowerCase();
+  const shown = products.filter(p => p.name.toLowerCase().includes(word));
+  $("grid").replaceChildren(...shown.map(p => {
+    const inCart = cart[p.id] || 0, left = round(p.qty - inCart, 3);
+    const c = btn("", () => isKg(p) ? weigh(p) : setQty(p.id, inCart + Math.min(1, left)), "card");
+    c.disabled = !(left > 0);
+    c.append(pic(p), el("b", p.name), el("span", priceOf(p)));
+    c.append(el("small", isAdmin
+      ? "بعت اليوم: " + amount(p, soldInDay(p.id) + inCart)
+      : "في السلة: " + amount(p, inCart)));
+    c.append(el("small", left > 0 ? "الباقي: " + amount(p, left) : "نفد", left > 5 ? "" : "low"));
+    return c;
+  }));
+  if (!shown.length) $("grid").append(el("div",
+    products.length ? "لا يوجد منتج بهذا الاسم" : "لا توجد منتجات بعد", "empty"));
+}
+function renderCart() {
+  let total = 0;
+  const lines = Object.entries(cart).filter(([id]) => find(id)).map(([id, q]) => {
+    const p = find(id), sum = Math.round(p.price * q), step = isKg(p) ? 0.1 : 1;
+    total += sum;
+    const line = el("div", undefined, "line"), input = el("input");
+    input.value = q;
+    input.inputMode = "decimal";
+    input.setAttribute("aria-label", "كمية " + p.name);
+    input.onchange = () => { input.blur(); setQty(id, num(input.value)); };
+    line.append(el("span", p.name + (isKg(p) ? " (كغ)" : ""), "name"),
+      btn("−", () => setQty(id, q - step), "", "إنقاص"), input,
+      btn("+", () => setQty(id, q + step), "", "زيادة"),
+      el("b", money(sum)),
+      btn("حذف", () => setQty(id, 0), "red"));
+    return line;
+  });
+  $("lines").replaceChildren(...lines);
+  if (!lines.length) $("lines").append(el("div", "اضغط على منتج لإضافته", "empty"));
+  $("total").textContent = money(total);
+  $("done").disabled = $("clear").disabled = !lines.length;
+}
+function renderAdmin() {
+  $("dayTotal").textContent = money(sales.reduce((n, s) => n + s.total, 0));
+  $("dayCount").textContent = "عدد المبيعات: " + sales.length;
+  $("sales").replaceChildren(...sales.map(s => {
+    const line = el("div", undefined, "line"), t = new Date(s.time);
+    line.append(el("span", pad(t.getHours()) + ":" + pad(t.getMinutes())),
+      el("span", s.items.map(i => i.name + " × " + amount(i, i.q)).join("، "), "name"),
+      el("b", money(s.total)),
+      btn("إلغاء البيع", () => cancelSale(s), "red"));
+    return line;
+  }));
+  $("list").replaceChildren(...products.map(p => {
+    const line = el("div", undefined, "line");
+    if (p.img) line.append(pic(p));
+    line.append(el("span", p.name, "name"), el("span", priceOf(p)),
+      el("span", "بعت في هذا اليوم: " + amount(p, soldInDay(p.id))),
+      el("span", "مجموع ما بعت: " + amount(p, p.sold || 0)),
+      el("span", "الباقي: " + amount(p, p.qty), p.qty > 5 ? "" : "low"),
+      btn("تعديل", () => startEdit(p)),
+      btn("حذف", () => {
+        if (!confirm("حذف " + p.name + "؟")) return;
+        if (editing === p.id) resetForm();
+        deleteDoc(doc(db, "products", p.id)).catch(fail);
+      }, "red"));
+    return line;
+  }));
+  if (!products.length) $("list").append(el("div", "لا توجد منتجات بعد", "empty"));
+}
+
+// السلة والبيع
+function saveCart() {
+  try { localStorage.setItem(CART, JSON.stringify(cart)); } catch (e) {}
+}
+function setQty(id, q) {
+  const p = find(id);
+  if (p && Number.isFinite(q)) {
+    const max = Math.max(0, round(p.qty, 3));
+    if (q > max) {
+      alert("الكمية المتوفرة من " + p.name + " هي " + amount(p, max));
+      q = max;
+    }
+    q = round(q, 3);
+    if (q > 0) cart[id] = q;
+    else delete cart[id];
+    saveCart();
+  }
+  render();
+}
+$("done").onclick = () => {
+  const items = [];
+  for (const [id, q] of Object.entries(cart)) {
+    const p = find(id);
+    if (!p) continue;
+    if (q > round(p.qty, 3))
+      return alert("الكمية المتوفرة من " + p.name + " هي " + amount(p, p.qty));
+    items.push({id, name: p.name, unit: p.unit, q, sum: Math.round(p.price * q)});
+  }
+  if (!items.length) return;
+  const total = items.reduce((n, i) => n + i.sum, 0);
+  if (!confirm("تأكيد البيع؟ المجموع: " + money(total))) return;
+  const batch = writeBatch(db);
+  batch.set(doc(collection(db, "sales")),
+    {day: today(), time: Date.now(), by: auth.currentUser.email, total, items});
+  for (const i of items)
+    batch.update(doc(db, "products", i.id), {qty: increment(-i.q), sold: increment(i.q)});
+  batch.commit().catch(fail);
+  cart = {};
+  saveCart();
+  $("search").value = "";
+  render();
+};
+$("clear").onclick = () => {
+  if (confirm("إفراغ السلة؟")) { cart = {}; saveCart(); render(); }
+};
+$("search").oninput = renderGrid;
+
+function cancelSale(s) {
+  if (!confirm("إلغاء هذا البيع وإرجاع السلعة؟")) return;
+  const batch = writeBatch(db);
+  batch.delete(doc(db, "sales", s.id));
+  for (const i of s.items) if (find(i.id))
+    batch.update(doc(db, "products", i.id), {qty: increment(i.q), sold: increment(-i.q)});
+  batch.commit().catch(fail);
+}
+
+// البيع بالكيلو
+function weigh(p) {
+  weighing = p.id;
+  $("weighTitle").textContent = p.name + " - " + priceOf(p);
+  $("kg").value = $("cash").value = "";
+  $("weighBox").showModal();
+  $("kg").focus();
+}
+function fromKg() {
+  const q = num($("kg").value), p = find(weighing);
+  $("cash").value = p && Number.isFinite(q) ? Math.round(q * p.price) : "";
+}
+$("kg").oninput = fromKg;
+$("cash").oninput = () => {
+  const d = num($("cash").value), p = find(weighing);
+  $("kg").value = p && p.price > 0 && Number.isFinite(d) ? round(d / p.price, 3) : "";
+};
+[["100 غرام", 0.1], ["250 غرام", 0.25], ["500 غرام", 0.5], ["1 كيلو", 1]].forEach(([text, q]) =>
+  $("quick").append(btn(text, () => { $("kg").value = q; fromKg(); })));
+$("weighCancel").onclick = () => $("weighBox").close();
+$("weighForm").onsubmit = e => {
+  e.preventDefault();
+  const p = find(weighing), q = num($("kg").value);
+  if (!p) return $("weighBox").close();
+  if (!(q > 0) || !Number.isFinite(q)) return alert("اكتب الوزن أو المبلغ");
+  const old = cart[p.id] || 0, left = round(p.qty - old, 3);
+  if (q > left) return alert("الباقي هو " + left + " كغ فقط");
+  $("weighBox").close();
+  setQty(p.id, old + q);
+};
+
+// الصور
+function setPhoto(src) {
+  photo = src || "";
+  $("preview").hidden = $("noPhoto").hidden = !photo;
+  if (photo) $("preview").src = photo;
+  else $("preview").removeAttribute("src");
+}
+$("noPhoto").onclick = () => { $("photo").value = ""; setPhoto(""); };
+$("photo").onchange = () => {
+  const file = $("photo").files[0];
+  if (!file) return;
+  const url = URL.createObjectURL(file), img = new Image();
+  img.onload = () => {
+    const size = 200, side = Math.min(img.width, img.height);
+    const canvas = el("canvas");
+    canvas.width = canvas.height = size;
+    const c = canvas.getContext("2d");
+    c.fillStyle = "#fff";
+    c.fillRect(0, 0, size, size);
+    c.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+    setPhoto(canvas.toDataURL("image/jpeg", 0.7));
+    URL.revokeObjectURL(url);
+  };
+  img.onerror = () => {
+    URL.revokeObjectURL(url);
+    $("photo").value = "";
+    alert("تعذر فتح الصورة. استعمل صورة JPG أو PNG");
+  };
+  img.src = url;
+};
+
+// إضافة وتعديل المنتجات
+function syncUnit() {
+  const kg = $("unit").value === "kg";
+  $("priceText").textContent = kg ? "ثمن الكيلو بالسنتيم" : "الثمن بالسنتيم";
+  $("qtyText").textContent = kg ? "الكمية المتوفرة بالكيلو" : "الكمية المتوفرة";
+}
+$("unit").onchange = syncUnit;
+function startEdit(p) {
+  editing = p.id;
+  editQty = round(p.qty, 3);
+  $("name").value = p.name;
+  $("price").value = p.price;
+  $("qty").value = editQty;
+  $("unit").value = isKg(p) ? "kg" : "piece";
+  $("photo").value = "";
+  setPhoto(p.img);
+  syncUnit();
+  $("formTitle").textContent = "تعديل المنتج";
+  $("cancel").hidden = false;
+  $("form").scrollIntoView();
+}
+function resetForm() {
+  editing = null;
+  $("form").reset();
+  setPhoto("");
+  syncUnit();
+  $("formTitle").textContent = "إضافة منتج";
+  $("cancel").hidden = true;
+}
+$("cancel").onclick = resetForm;
+$("form").onsubmit = e => {
+  e.preventDefault();
+  const name = $("name").value.trim();
+  const price = num($("price").value), qty = num($("qty").value);
+  if (!name || !Number.isFinite(price) || !Number.isFinite(qty) || 0 > price || 0 > qty)
+    return alert("تأكد من الاسم والثمن والكمية");
+  if (products.some(p => p.name === name && p.id !== editing))
+    return alert("هذا المنتج موجود من قبل");
+  const values = {name, price: Math.round(price), unit: $("unit").value, img: photo};
+  if (editing) {
+    const diff = round(qty - editQty, 3);
+    if (diff) values.qty = increment(diff);
+    updateDoc(doc(db, "products", editing), values).catch(fail);
+  } else {
+    setDoc(doc(collection(db, "products")), {...values, qty: round(qty, 3), sold: 0}).catch(fail);
+  }
+  resetForm();
+  $("name").focus();
+};
+
+// الاتصال
+function network() { $("offline").hidden = navigator.onLine; }
+addEventListener("online", network);
+addEventListener("offline", network);
+network();
+syncUnit();
+$("broken").hidden = true;
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+</script>
+</body>
+</html>
