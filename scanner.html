@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scanner</title>
+</head>
+<body>
+  <button id="btn">Scanner</button>
+  <div id="reader" style="max-width:400px"></div>
+  <h2 id="result"></h2>
+
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <script>
+    const produits = JSON.parse(localStorage.getItem("produits") || "{}");
+    const result = document.getElementById("result");
+    const btn = document.getElementById("btn");
+    const F = Html5QrcodeSupportedFormats;
+    const scanner = new Html5Qrcode("reader", {
+      formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.QR_CODE],
+      verbose: false
+    });
+    let lastCode = "", lastTime = 0;
+
+    function onScan(code) {
+      // Bach ma y7sbch nefs l-produit bzaf dial l-merrat
+      if (code === lastCode && Date.now() - lastTime < 3000) return;
+
+      if (!produits[code]) {
+        const nom = prompt("Produit jdid (" + code + "). Smito?");
+        const prix = nom ? parseFloat((prompt("Taman b DH?") || "").replace(",", ".")) : NaN;
+        if (nom && prix >= 0) {
+          produits[code] = { nom, prix };
+          localStorage.setItem("produits", JSON.stringify(produits));
+        }
+      }
+
+      const p = produits[code];
+      result.textContent = p ? p.nom + " : " + p.prix + " DH" : "Ma tzadch";
+      lastCode = code;
+      lastTime = Date.now();
+    }
+
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        await scanner.start(
+          { facingMode: "environment" },
+          { fps: 15, qrbox: { width: 280, height: 160 } },
+          onScan,
+          () => {}
+        );
+      } catch (e) {
+        btn.disabled = false;
+        result.textContent = "L-camera ma t7ellatch: " + e;
+      }
+    };
+  </script>
+</body>
+</html>
