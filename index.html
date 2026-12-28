@@ -4,10 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>حانوتي</title>
-  <link rel="manifest" href="manifest.json"><link rel="icon" href="icon.svg"><meta name="theme-color" content="#17694a">
+<link rel="manifest" href="manifest.json"><link rel="icon" href="icon.svg"><meta name="theme-color" content="#17694a">
 <style>
 *{box-sizing:border-box}
-  <a href="scanner.html">📷 Scanner produit</a>
 body{margin:0;font-family:Tahoma,Arial,sans-serif;background:#f3f5f2;color:#1d2a22;font-size:17px}
 button,input,select{font:inherit}
 button{border:0;border-radius:10px;padding:10px 14px;cursor:pointer;background:#e1e7e0;color:#1d2a22}
@@ -45,6 +44,9 @@ dialog{border:0;border-radius:14px;padding:0;width:min(340px,92vw)}
 dialog::backdrop{background:#0008}
 dialog form{margin:0}
 .quick{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#scanSell{width:100%;margin-top:8px}
+#scanWrap{position:fixed;top:65px;left:0;right:0;margin:auto;width:min(340px,92vw);z-index:3;background:#fff;padding:10px;border-radius:14px;box-shadow:0 4px 20px #0006}
+#scanClose{width:100%}
 </style>
 </head>
 <body>
@@ -74,6 +76,7 @@ addEventListener("error", e => {
 
 <section id="sell" hidden>
   <input id="search" placeholder="ابحث عن منتج" aria-label="ابحث عن منتج">
+  <button type="button" class="main" id="scanSell">📷 مسح منتج</button>
   <div id="grid"></div>
   <div id="cart">
     <div id="lines"></div>
@@ -101,6 +104,8 @@ addEventListener("error", e => {
   <form id="form">
     <b id="formTitle">إضافة منتج</b>
     <label>اسم المنتج <input id="name" required></label>
+    <label>الباركود <input id="barcode" inputmode="numeric" autocomplete="off"></label>
+    <button type="button" id="scanForm">📷 مسح الباركود</button>
     <label>طريقة البيع
       <select id="unit">
         <option value="piece">بالوحدة</option>
@@ -136,6 +141,13 @@ addEventListener("error", e => {
     </div>
   </form>
 </dialog>
+
+<div id="scanWrap" hidden>
+  <div id="scanView"></div>
+  <div id="scanMsg" class="empty"></div>
+  <button type="button" class="red" id="scanClose">إغلاق</button>
+</div>
+<script async src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
@@ -549,6 +561,7 @@ function startEdit(p) {
   editing = p.id;
   editQty = round(p.qty, 3);
   $("name").value = p.name;
+  $("barcode").value = p.barcode || "";
   $("cost").value = Number.isFinite(cost) ? cost : "";
   $("price").value = p.price;
   $("qty").value = editQty;
@@ -581,9 +594,12 @@ $("form").onsubmit = e => {
   if (hasCost && (!Number.isFinite(cost) || 0 > cost)) return alert("تأكد من ثمن الشراء");
   if (products.some(p => p.name === name && p.id !== editing))
     return alert("هذا المنتج موجود من قبل");
+  const barcode = cleanCode($("barcode").value);
+  if (barcode && products.some(p => p.barcode === barcode && p.id !== editing))
+    return alert("هذا الباركود مستعمل لمنتج آخر");
   if (hasCost && cost > price && !confirm("ثمن البيع أقل من ثمن الشراء. هل تريد المتابعة؟")) return;
 
-  const values = {name, price, unit: $("unit").value, img: photo};
+  const values = {name, price, barcode, unit: $("unit").value, img: photo};
   const batch = writeBatch(db);
   const ref = editing ? doc(db, "products", editing) : doc(collection(db, "products"));
   if (editing) {
@@ -600,6 +616,74 @@ $("form").onsubmit = e => {
   resetForm();
   $("name").focus();
 };
+
+// الباركود
+let scanner = null, scanReady = false, scanMode = "", lastCode = "", lastSeen = 0;
+function cleanCode(text) {
+  const c = String(text).trim();
+  return /^\d{12}$/.test(c) ? "0" + c : c;
+}
+async function startScan(mode) {
+  if (scanner) return;
+  if (!window.Html5Qrcode) return alert("تعذر تحميل الماسح. تحقق من الإنترنت.");
+  scanMode = mode;
+  lastCode = "";
+  $("scanMsg").textContent = "ضع الباركود أمام الكاميرا";
+  $("scanWrap").hidden = false;
+  const F = window.Html5QrcodeSupportedFormats;
+  try {
+    scanner = new window.Html5Qrcode("scanView", {
+      formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128],
+      verbose: false
+    });
+    await scanner.start({facingMode: "environment"}, {
+      fps: 15,
+      qrbox: (w, h) => ({
+        width: Math.max(50, Math.floor(w * 0.9)),
+        height: Math.max(50, Math.floor(h * 0.6))
+      })
+    }, onScan, () => {});
+    scanReady = true;
+    if ($("scanWrap").hidden) stopScan();
+  } catch (e) {
+    scanner = null;
+    $("scanWrap").hidden = true;
+    alert("تعذر فتح الكاميرا: " + (e.message || e));
+  }
+}
+async function stopScan() {
+  $("scanWrap").hidden = true;
+  if (!scanReady) return;
+  scanReady = false;
+  try { await scanner.stop(); scanner.clear(); } catch (e) {}
+  scanner = null;
+}
+function onScan(text) {
+  if ($("scanWrap").hidden || $("weighBox").open) return;
+  const code = cleanCode(text);
+  if (code === lastCode && 1500 > Date.now() - lastSeen) {
+    lastSeen = Date.now();
+    return;
+  }
+  lastCode = code;
+  if (scanMode === "form") {
+    $("barcode").value = code;
+    stopScan();
+    return;
+  }
+  const p = products.find(x => x.barcode === code);
+  if (!p) $("scanMsg").textContent = "منتج غير مسجل: " + code;
+  else {
+    $("scanMsg").textContent = p.name + " - " + priceOf(p);
+    if (isKg(p)) weigh(p);
+    else setQty(p.id, (cart[p.id] || 0) + 1);
+  }
+  lastSeen = Date.now();
+}
+$("scanSell").onclick = () => startScan("sell");
+$("scanForm").onclick = () => startScan("form");
+$("scanClose").onclick = stopScan;
+["tabSell", "tabAdmin", "logout"].forEach(id => $(id).addEventListener("click", stopScan));
 
 // الاتصال
 function network() { $("offline").hidden = navigator.onLine; }
