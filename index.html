@@ -46,6 +46,9 @@ dialog form{margin:0}
 .quick{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 #scanSell{width:100%;margin-top:8px}
 #scanWrap{position:fixed;top:65px;left:0;right:0;margin:auto;width:min(340px,92vw);z-index:3;background:#fff;padding:10px;border-radius:14px;box-shadow:0 4px 20px #0006}
+#scanWrap.ok{background:#8fe3b0}
+#scanWrap.bad{background:#f5a99c}
+#scanMsg{color:#1d2a22;font-weight:bold;overflow-wrap:anywhere}
 #scanClose{width:100%}
 </style>
 </head>
@@ -509,6 +512,7 @@ $("weighForm").onsubmit = e => {
   if (q > left) return alert("الباقي هو " + left + " كغ فقط");
   $("weighBox").close();
   setQty(p.id, old + q);
+  if (!$("scanWrap").hidden) signal(true, "أضيف: " + p.name + " " + amount(p, q));
 };
 
 // الصور
@@ -619,15 +623,40 @@ $("form").onsubmit = e => {
 
 // الباركود
 let scanner = null, scanReady = false, scanMode = "", lastCode = "", lastSeen = 0;
+let audio = null, flashTimer = 0;
 function cleanCode(text) {
   const c = String(text).trim();
   return /^\d{12}$/.test(c) ? "0" + c : c;
+}
+function beep(freq, start, length) {
+  const o = audio.createOscillator(), g = audio.createGain();
+  o.frequency.value = freq;
+  g.gain.value = 0.3;
+  o.connect(g);
+  g.connect(audio.destination);
+  o.start(audio.currentTime + start);
+  o.stop(audio.currentTime + start + length);
+}
+function signal(ok, text) {
+  $("scanMsg").textContent = (ok ? "✅ " : "❌ ") + text;
+  $("scanWrap").className = ok ? "ok" : "bad";
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => { $("scanWrap").className = ""; }, 900);
+  try {
+    if (ok) beep(1000, 0, 0.15);
+    else { beep(300, 0, 0.2); beep(300, 0.3, 0.2); }
+  } catch (e) {}
+  if (navigator.vibrate) navigator.vibrate(ok ? 100 : [150, 100, 150]);
 }
 async function startScan(mode) {
   if (scanner) return;
   if (!window.Html5Qrcode) return alert("تعذر تحميل الماسح. تحقق من الإنترنت.");
   scanMode = mode;
   lastCode = "";
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    audio.resume();
+  } catch (e) {}
   $("scanMsg").textContent = "ضع الباركود أمام الكاميرا";
   $("scanWrap").hidden = false;
   const F = window.Html5QrcodeSupportedFormats;
@@ -666,19 +695,24 @@ function onScan(text) {
     return;
   }
   lastCode = code;
+  lastSeen = Date.now();
   if (scanMode === "form") {
     $("barcode").value = code;
+    signal(true, code);
     stopScan();
     return;
   }
   const p = products.find(x => x.barcode === code);
-  if (!p) $("scanMsg").textContent = "منتج غير مسجل: " + code;
-  else {
-    $("scanMsg").textContent = p.name + " - " + priceOf(p);
-    if (isKg(p)) weigh(p);
-    else setQty(p.id, (cart[p.id] || 0) + 1);
+  if (!p) return signal(false, "منتج غير مسجل: " + code);
+  const inCart = cart[p.id] || 0, left = round(p.qty - inCart, 3);
+  if (isKg(p) ? !(left > 0) : 1 > left) return signal(false, "نفد: " + p.name);
+  if (isKg(p)) {
+    $("scanMsg").textContent = "⚖️ " + p.name + " - اكتب الوزن";
+    weigh(p);
+  } else {
+    setQty(p.id, inCart + 1);
+    signal(true, "أضيف: " + p.name + " × " + (inCart + 1));
   }
-  lastSeen = Date.now();
 }
 $("scanSell").onclick = () => startScan("sell");
 $("scanForm").onclick = () => startScan("form");
