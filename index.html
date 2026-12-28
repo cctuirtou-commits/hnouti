@@ -20,10 +20,13 @@ section{max-width:1000px;margin:auto;padding:12px}
 [hidden]{display:none!important}
 .note{background:#fbe3df;color:#a32b18;padding:12px;text-align:center;font-weight:bold}
 #grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:10px;margin-top:12px}
-.card{background:#fff;border:1px solid #d5ddd5;padding:8px;text-align:center}
+.card{background:#fff;border:1px solid #d5ddd5;border-radius:10px;padding:8px;text-align:center}
 .card:disabled{opacity:.5;cursor:not-allowed}
 .card b,.card span,.card small{display:block;margin:5px 0;overflow-wrap:anywhere}
 .card span{color:#17694a;font-weight:bold}
+.card .quick button{padding:12px 2px}
+.card .other{width:100%;margin-top:8px;padding:10px 2px}
+.card button:disabled{opacity:.4;cursor:not-allowed}
 .pic,.nopic{display:block;width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;background:#e8eee8}
 .line .pic,#preview{width:56px;height:56px}
 .low{color:#a32b18;font-weight:bold}
@@ -334,12 +337,29 @@ function render() {
   if (!(a && a.tagName === "INPUT" && $("lines").contains(a))) renderCart();
   if (isAdmin) renderAdmin();
 }
+function kgCard(p, inCart, left) {
+  const k = el("div", undefined, "card"), box = el("div", undefined, "quick");
+  [["100 غ", 0.1], ["250 غ", 0.25], ["500 غ", 0.5], ["1 كغ", 1]].forEach(([text, q]) => {
+    const b = btn(text, () => setQty(p.id, inCart + q), "main");
+    b.disabled = q > left;
+    box.append(b);
+  });
+  const other = btn("وزن آخر أو مبلغ", () => weigh(p), "other");
+  other.disabled = !(left > 0);
+  k.append(pic(p), el("b", p.name), el("span", priceOf(p)));
+  if (isAdmin) k.append(el("small", "بعت اليوم: " + amount(p, statsOf(p.id).q + inCart)));
+  k.append(el("small", "في السلة: " + amount(p, inCart)),
+    el("small", left > 0 ? "الباقي: " + amount(p, left) : "نفد", left > 5 ? "" : "low"),
+    box, other);
+  return k;
+}
 function renderGrid() {
   const word = $("search").value.trim().toLowerCase();
   const shown = products.filter(p => p.name.toLowerCase().includes(word));
   $("grid").replaceChildren(...shown.map(p => {
     const inCart = cart[p.id] || 0, left = round(p.qty - inCart, 3);
-    const c = btn("", () => isKg(p) ? weigh(p) : setQty(p.id, inCart + Math.min(1, left)), "card");
+    if (isKg(p)) return kgCard(p, inCart, left);
+    const c = btn("", () => setQty(p.id, inCart + Math.min(1, left)), "card");
     c.disabled = !(left > 0);
     c.append(pic(p), el("b", p.name), el("span", priceOf(p)));
     c.append(el("small", isAdmin
@@ -435,11 +455,11 @@ function setQty(id, q) {
   const p = find(id);
   if (p && Number.isFinite(q)) {
     const max = Math.max(0, round(p.qty, 3));
+    q = round(q, 3);
     if (q > max) {
       alert("الكمية المتوفرة من " + p.name + " هي " + amount(p, max));
       q = max;
     }
-    q = round(q, 3);
     if (q > 0) cart[id] = q;
     else delete cart[id];
     saveCart();
